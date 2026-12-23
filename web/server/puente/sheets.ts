@@ -488,7 +488,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     // Una hoja que vinculó el chat por su enlace: si no es de la persona, la ve gente de fuera o no se sabe, se pregunta en cualquier modo.
     const why = de ? `La hoja ${de}.` : !info?.acceso ? "No se sabe con quién está compartida la hoja." : seenOutside(info.acceso, user.email ?? "") ? "La ve gente de fuera de tu empresa." : undefined;
     const typed = [...celdas.flatMap((x) => (x.despues.tipo === "formula" && !x.copiada && x.despues.valor !== x.antes.formula ? [String(x.despues.valor)] : [])), ...insertar.flatMap((x) => x.filas.flatMap((y) => (y.pedidas ?? []).map((c) => y.formulas[c] ?? "")))];
-    const outside = typed.some((f) => OUTSIDE.test(f.replace(/"[^"]*"/g, "")));
+    const outside = typed.some((f) => OUTSIDE.test(f));
     if (outside) avisos.push("La fórmula se conecta con otro sitio o archivo: puede traer datos de afuera o enviar los de la hoja.");
     const siempre = outside ? "Escribe una fórmula que se conecta con otro sitio o archivo." : borrar.length ? "Borra filas de la hoja." : insertar.length && q.lineas ? "Agrega filas a la hoja." : sheet.sola ? why : undefined;
     const used = (pick: (x: Cell) => number) => [...new Set(celdas.map(pick))];

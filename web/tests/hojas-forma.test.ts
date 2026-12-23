@@ -160,7 +160,7 @@ describe.each(["excel", "google"] as const)("la forma de la hoja (%s)", (kind) =
     g = await grid();
     const typed = await prepare({ formulas: true, insertar: [{ despues: 8, filas: [{ valores: { A: "1.2.4", C: "Lista", D: "=REDONDEAR(G3;0)", E: "Tareas" } }] }] });
     expect(typed.mostrarAlUsuario.join("\n")).toMatch(/Observación: fórmula =ROUND\(G3[,;]0\)/);
-    if (kind === "google") expect((await prepare({ formulas: true, cambios: [{ celda: "C15", formula: '=IMPORTRANGE("abc";"A1")' }] })).siempre).toMatch(/otro sitio o archivo/);
+    if (kind === "google") expect((await prepare({ formulas: true, cambios: [{ celda: "C15", formula: "='a\"b'!A1+IMPORTRANGE(\"abc\";\"A1\")" }] })).siempre).toMatch(/otro sitio o archivo/);
     expect([g.cell("C13"), g.cell("D8")]).toEqual([kind === "google" ? "=ROUND($G$3*1,5,0)" : "=ROUND($G$3*1.5,0)", "=ROUND(G3,0)"]);
     // Los títulos no se borran, y un color que no existe se dice.
     expect(await tool("hoja_preparar", { borrar: [2] })).toMatchObject({ ok: false });
