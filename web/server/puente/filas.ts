@@ -329,7 +329,12 @@ export function arrange(q: ShapeAsk, s: Shape, parse: (v: unknown) => CellValue,
   /** Una fila nueva (o vacía que se llena): su modelo, sus valores con el tipo de cada columna y el formato de cada celda. */
   type Made = { model: Row; group: boolean; values: Map<number, CellValue>; own: Record<string, string>; styles: Map<number, Style>; line: string; blank: boolean };
   const make = (given: Map<number, unknown>, como: number | undefined, at: number): Made | null => {
-    if (o.clave && ![...given.keys()].includes(o.clave.c)) given.set(o.clave.c, o.clave.valor);
+    if (o.clave) {
+      // De una hoja compartida por filas, la persona solo agrega las suyas.
+      const de = given.get(o.clave.c);
+      if (de !== undefined && de !== null && de !== "" && plain(String(de)) !== plain(o.clave.valor)) throw expected(`Solo puedes agregar filas de «${o.clave.valor}».`, 403);
+      given.set(o.clave.c, o.clave.valor);
+    }
     const asked = como === undefined ? undefined : (s.por.get(como) ?? null);
     if (asked === null || (asked && isBlank(asked))) throw expected(`La fila ${como} no tiene datos tuyos: elige otra de la que copiar el formato.`, 400);
     const found = asked ? { fila: asked, parecido: 9 } : modelFor(given, at, s);

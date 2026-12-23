@@ -73,7 +73,7 @@ export async function workbookGrid(name: string, bytes: Buffer): Promise<BookShe
 }
 /** Cambia celdas de un Excel ajeno sin tocar lo demás: formato, colores, combinadas, condicionales, validaciones y fórmulas. */
 export async function setWorkbookCells(name: string, bytes: Buffer, changes: Change[]): Promise<{ bytes: Buffer; pending: number }> {
-  const r = await ask({ name, bytes }, { op: "cambiar", kind: "xlsx", changes, fragments: changes.map(() => null) });
+  const r = await ask({ name, bytes }, { op: "cambiar", kind: "xlsx", changes, fragments: changes.map(() => null), own: true });
   return { bytes: Buffer.from(r.bytes!), pending: r.pending ?? 0 };
 }
 const refuse = (f: Uploaded, k: Kind): never => {

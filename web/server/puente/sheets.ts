@@ -491,6 +491,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     const outside = typed.some((f) => OUTSIDE.test(f));
     if (outside) avisos.push("La fórmula se conecta con otro sitio o archivo: puede traer datos de afuera o enviar los de la hoja.");
     const siempre = outside ? "Escribe una fórmula que se conecta con otro sitio o archivo." : borrar.length ? "Borra filas de la hoja." : insertar.length && q.lineas ? "Agrega filas a la hoja." : sheet.sola ? why : undefined;
+    if (limite.tipo === "filas" && insertar.some((x) => x.filas.some((y) => y.formulas[key] !== undefined || plain(String(y.valores[key]?.valor ?? "")) !== plain(limite.valor)))) throw expected(`Solo puedes agregar filas con «${limite.columna}» = ${limite.valor}.`, 403);
     const used = (pick: (x: Cell) => number) => [...new Set(celdas.map(pick))];
     const columns = [...new Set([...used((x) => x.c), ...insertar.flatMap((x) => x.filas.flatMap((y) => Object.keys(y.valores).map(Number)))])].sort((a, b) => a - b);
     const change: Change = {

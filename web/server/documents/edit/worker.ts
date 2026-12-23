@@ -24,7 +24,7 @@ export type EditJob =
   | { op: "odf"; kind: OdfKind; changes: Change[] }
   | { op: "correo"; kind: "eml" | "msg" }
   | { op: "datos"; kind: OfficeKind; sheet?: string }
-  | { op: "cambiar"; kind: OfficeKind; changes: Change[]; fragments: Array<Fragment | null>; /** Deja solo las láminas nuevas. */ template?: boolean }
+  | { op: "cambiar"; kind: OfficeKind; changes: Change[]; fragments: Array<Fragment | null>; /** Deja solo las láminas nuevas. */ template?: boolean; /** Lo armó Linky con lo que leyó del libro (setWorkbookCells). */ own?: true }
   | { op: "pdf"; job: PdfJob }
   /** Un Excel completo, celda por celda (Excel guardado en Drive). */
   | { op: "libro" };
@@ -77,7 +77,7 @@ async function run(bytes: Uint8Array, job: EditJob, others: Uint8Array[]): Promi
   let done: string[];
   let pending = 0;
   if (job.kind === "docx") done = editWord(pkg, job.changes, job.fragments);
-  else if (job.kind === "xlsx") ({ done, pending } = editExcel(pkg, job.changes, job.fragments));
+  else if (job.kind === "xlsx") ({ done, pending } = editExcel(pkg, job.changes, job.fragments, job.own === true));
   else {
     done = editPowerPoint(pkg, job.changes, job.fragments);
     if (job.template) (keepOnly(pkg, job.changes.length), asPresentation(pkg));

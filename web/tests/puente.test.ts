@@ -391,6 +391,13 @@ describe.each(BACKENDS)("puente de Google (%s)", (backend) => {
     await bad([{ celda: "C3", valor: 1 }], /ya tiene esos valores/);
     await bad([{ celda: "Z99", valor: 1 }], /no existe/);
 
+    // Una fila nueva también es solo suya: ni con otro nombre, ni con una fórmula en esa columna.
+    const add = (B?: string) => minutes(sheets.prepareShaped(me, { hoja: id, cambios: [], formulas: true, insertar: [{ despues: 3, filas: [{ valores: { A: "Otra", ...(B ? { B } : {}) } }] }] }));
+    await expect(add("Luis Gómez")).rejects.toThrow(/Solo puedes agregar filas de/);
+    await expect(add("=A1")).rejects.toThrow(/Solo puedes agregar filas de/);
+    expect((await add()).resumen.join(" ")).toMatch(/Responsable: ana perez/i);
+    expect(await g.read(SHEET, 7)).toEqual(before);
+
     const p = await minutes(sheets.prepare(me, { hoja: id, cambios: [{ celda: "C3", valor: 3 }, { celda: "D4", valor: "1/2" }, { celda: "F4", valor: "2026-12-20" }, { celda: "A7", valor: "Nuevo" }, { celda: "B7", valor: "Ana Pérez" }, { celda: "D6", valor: null }] }));
     expect(p.resumen).toEqual(["Hoja «Cronograma de Datos», pestaña «Diciembre»", "C3 · Lunes · Tablero: 1 → 3", "D4 · Martes: vacía → 1/2", "F4 · Entrega: vacía → 2026-12-20", "D6 · Martes · Modelo: 0,5 h → vacía", "A7 · Proyecto: vacía → Nuevo", "B7 · Responsable: vacía → Ana Pérez"]);
     expect(await g.read(SHEET, 7)).toEqual(before); // la vista previa no escribe

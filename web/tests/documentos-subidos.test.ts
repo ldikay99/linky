@@ -241,6 +241,12 @@ describe("Excel", () => {
   });
 });
 
+it("lo que solo arma Linky no se acepta escrito desde fuera: ni una fórmula sin revisar ni el formato exacto", async () => {
+  const go = (...changes: Change[]) => changeUploaded(load("ventas.xlsx"), changes, who);
+  await expect(go({ accion: "celdas", en: "h1", valores: { B4: { copiada: '=WEBSERVICE("https://x.co")' } } } as unknown as Change)).rejects.toThrow(/número, un texto, una fecha o una fórmula/);
+  await expect(go({ accion: "vestir", en: "h1", valores: { celdas: { B4: { letra: "0000" } } } } as unknown as Change)).rejects.toThrow(/no sirve en un Excel/);
+});
+
 it("las macros y las partes que Linky no conoce vuelven con los mismos bytes, y el archivo conserva su extensión", async () => {
   const p = parts(load("ventas.xlsx").bytes);
   const own = { "xl/vbaProject.bin": Buffer.from([1, 2, 3, 250]), "customXml/raro.bin": Buffer.from([9, 9]) };

@@ -82,8 +82,11 @@ class Book {
   /** Celdas cambiadas: las fórmulas que dependen de ellas se vuelven a calcular al final. */
   readonly dirty: Array<Box & { sheet: string }> = [];
   private cache = new Map<string, { src: string; rows: Map<number, Map<number, Cell>> }>();
-  constructor(pkg: Package) {
+  /** El cambio lo armó Linky, no llegó escrito de fuera. */
+  readonly own: boolean;
+  constructor(pkg: Package, own = false) {
     this.pkg = pkg;
+    this.own = own;
     this.strings = new Strings(pkg);
   }
   sheets() {
@@ -321,8 +324,9 @@ function serial(iso: string): number | null {
 
 const show = (v: Value) => (v === null || v === "" ? "nada" : typeof v === "number" ? String(Number(v.toPrecision(12))) : typeof v === "boolean" ? (v ? "verdadero" : "falso") : short(v, 40));
 
-export function editExcel(pkg: Package, changes: Change[], fragments: Array<Fragment | null>): { done: string[]; pending: number } {
-  const book = new Book(pkg);
+/** `own`: el cambio lo armó Linky con lo que leyó del mismo libro (el puente): solo ahí valen las fórmulas copiadas y el formato exacto. */
+export function editExcel(pkg: Package, changes: Change[], fragments: Array<Fragment | null>, own = false): { done: string[]; pending: number } {
+  const book = new Book(pkg, own);
   const styles = new StyleBook(pkg);
   const done: string[] = [];
   const first = book.sheets();
@@ -359,7 +363,8 @@ export function editExcel(pkg: Package, changes: Change[], fragments: Array<Frag
         for (const { value, ...ref } of cells) {
           const old = book.get(sheet.part, ref.col, ref.row);
           const before = old?.formula ? `=${old.formula}` : show(old?.value ?? null);
-          const copied = value && typeof value === "object" ? (value as { copiada?: string }).copiada : undefined;
+          const copied = own && value && typeof value === "object" ? (value as { copiada?: string }).copiada : undefined;
+          if (value && typeof value === "object" && copied === undefined) bad("cada celda lleva un número, un texto, una fecha o una fórmula");
           const after = copied ?? (typeof value === "string" && value.startsWith("=") ? value : show((value ?? null) as Value));
           done.push(`${sheet.name}, ${colLetter(ref.col)}${ref.row}: ${before === after ? "sigue igual" : `de ${short(before, 40)} a ${short(after, 40)}`}`);
         }
@@ -415,7 +420,7 @@ function cellXml(book: Book, styles: StyleBook, col: number, row: number, value:
   if (typeof value === "number" && Number.isFinite(value)) return `${open(style)}><v>${value}</v></c>`;
   if (typeof value === "boolean") return `${open(style, ' t="b"')}><v>${value ? 1 : 0}</v></c>`;
   // Una fórmula que ya estaba en el libro, copiada a otra fila: se escribe igual aunque use funciones que Linky no calcula.
-  if (typeof value === "object" && typeof (value as { copiada?: unknown }).copiada === "string") return `${open(style)}><f>${xmlText((value as { copiada: string }).copiada.replace(/^=/, ""))}</f></c>`;
+  if (book.own && typeof value === "object" && typeof (value as { copiada?: unknown }).copiada === "string") return `${open(style)}><f>${xmlText((value as { copiada: string }).copiada.replace(/^=/, ""))}</f></c>`;
   if (typeof value !== "string") return bad("cada celda lleva un número, un texto, una fecha o una fórmula");
   if (value.startsWith("=")) {
     try {
@@ -448,6 +453,7 @@ const styleOf = (styles: StyleBook, base: string | undefined, d: Dress): string 
   return Object.keys(o).length ? styles.with(base, o) : base;
 };
 function dress(book: Book, styles: StyleBook, sheet: Sheet, v: Record<string, unknown>, bad: Bad): string {
+  if (!book.own) bad("esa acción no sirve en un Excel, usa «formato»");
   const cells = Object.entries((v.celdas ?? {}) as Record<string, Dress>);
   const at = (raw: string) => cellRef(raw) ?? bad(`«${raw}» no es una celda, por ejemplo B3`);
   const want = cells.map(([raw, d]) => {
@@ -804,7 +810,7 @@ function add(book: Book, styles: StyleBook, sheet: Sheet, c: Change, f: Fragment
     // Lo nuevo copia el formato y las fórmulas de la fila de datos de al lado, o de la que se diga («como», una por fila o una para
     // todas, numerada como antes de insertar).
     // `detalle`, por fila: las fórmulas que lleva (y solo esas) y las celdas de las que toma el formato en vez del de su fila modelo.
-    const detail = (Array.isArray(v.detalle) ? v.detalle : []) as Array<{ formulas?: Record<string, unknown>; estilos?: Record<string, Dress> } | undefined>;
+    const detail = (book.own && Array.isArray(v.detalle) ? v.detalle : []) as Array<{ formulas?: Record<string, unknown>; estilos?: Record<string, Dress> } | undefined>;
     const likes = (Array.isArray(v.como) ? v.como : [v.como]).map((x) => (typeof x === "number" && Number.isInteger(x) && x >= 1 ? (x >= at ? x + list.length : x) : 0));
     const near = at - 1 > head ? at - 1 : at + list.length <= used.rows + list.length ? at + list.length : 0;
     const rowsXml = book.pkg.commit(sheet.part).find("sheetData")!.kids("row");
