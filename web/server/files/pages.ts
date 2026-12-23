@@ -119,7 +119,7 @@ export async function describePdf(deps: Deps, userId: string, p: Ref, ref: strin
       const missing = first.filter((n) => !said.has(n));
       const got2 = missing.length ? await ocrScans(deps, userId, p, missing, signal) : new Map<number, OcrOutcome>();
       for (const [n, r] of got2) if (typeof r === "object") (said.set(n, r.text), byOcr.set(n, r));
-      const failed = missing.filter((n) => got2.get(n) === "fallo");
+      const failed = missing.filter((n) => got2.get(n) === "fallo" || got2.get(n) === "enorme");
       const empty = missing.filter((n) => got2.get(n) === "sin_texto");
       const pending = [...missing.filter((n) => !got2.has(n)), ...later].sort((a, b) => a - b);
       const sheets = (list: number[]) => (list.length === 1 ? "es una hoja escaneada" : "son hojas escaneadas");
@@ -165,8 +165,8 @@ export async function describePdf(deps: Deps, userId: string, p: Ref, ref: strin
 }
 
 /** Una imagen que el modelo no puede ver y de la que no salió texto. */
-export function unseenImage(ai: Ai, ref: string, outcome: "sin_texto" | "fallo") {
-  const why = outcome === "fallo" ? "el lector de texto del servidor no terminó de leerla" : "el lector de texto del servidor no encontró en ella texto que se pueda leer (si tiene letras, están muy borrosas, pequeñas o tapadas)";
+export function unseenImage(ai: Ai, ref: string, outcome: "sin_texto" | "fallo" | "enorme") {
+  const why = outcome === "enorme" ? "tiene demasiados píxeles (o no dice cuántos) para abrirla con el lector de texto; reducida se podría leer" : outcome === "fallo" ? "el lector de texto del servidor no terminó de leerla" : "el lector de texto del servidor no encontró en ella texto que se pueda leer (si tiene letras, están muy borrosas, pequeñas o tapadas)";
   const next = otherSees(ai) && ai.sees ? "Ahora no se pudo leer con visión; se puede intentar de nuevo" : `Para saber qué muestra ${NO_VISION}`;
   return `${ref} (Es una imagen y no se pudo leer: ${why}. ${next}; también sirve una foto más nítida y de frente, o que la persona escriba lo que dice. Díselo así y no inventes lo que muestra.)`;
 }

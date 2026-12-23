@@ -31,6 +31,11 @@ async function run(job: Job): Promise<{ result: JobResult; transfer: ArrayBuffer
     if (text === null) throw new Rejected("unsupported", "no es texto");
     return { result: { ok: true, page: makePage(text, job.trusted) }, transfer: [] };
   }
+  if (job.op === "ocr") {
+    const { lookAt } = await import("./ocrImages.ts");
+    const look = await lookAt(job.bytes, job.prepare);
+    return { result: { ok: true, look }, transfer: look.turns.map((t) => t.buffer as ArrayBuffer) };
+  }
   if (job.op === "pdf") {
     const { drawPdf, readPdf } = await import("./pdf.ts");
     if (!job.draw) return { result: { ok: true, pdf: await readPdf(job.bytes) }, transfer: [] };

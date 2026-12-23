@@ -7,6 +7,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import PDFDocument from "pdfkit";
 import type { Ai } from "../server/ai/providers.js";
 import { describeAttachment } from "../server/files/describe.js";
+import { imageSize } from "../server/files/extract/imageSize.js";
 import { encodePng } from "../server/files/extract/images.js";
 import { closeOcr, inTurn, ocrImage } from "../server/files/ocr.js";
 import { createFiles } from "../server/files/files.js";
@@ -322,5 +323,37 @@ describe("PDF mixto y largo sin nadie que vea", () => {
     await expect(cancelled).rejects.toThrow("cancelado");
     await Promise.all(jobs);
     expect(order).toEqual(["a1", "a2", "b1", "a3"]);
+  });
+});
+
+describe("tamaño que declara una imagen", () => {
+  const u16 = (n: number) => [n & 255, n >> 8];
+  const png = Buffer.from(encodePng({ width: 3, height: 2, data: new Uint8ClampedArray(24) }));
+  /** Encabezados de pocos bytes que declaran 60 000 x 60 000 píxeles. */
+  const huge = () => {
+    const big = Buffer.from(png);
+    big.writeUInt32BE(60_000, 16);
+    big.writeUInt32BE(60_000, 20);
+    return {
+      png: big,
+      jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0xea, 0x60, 0xea, 0x60, 1, 1, 0x11, 0]),
+      // La pantalla dice 1 x 1; el cuadro, 60 000 x 60 000.
+      gif: Buffer.from([...Buffer.from("GIF89a"), ...u16(1), ...u16(1), 0, 0, 0, 0x2c, ...u16(0), ...u16(0), ...u16(60_000), ...u16(60_000), 0, 2, 0, 0x3b]),
+      webp: Buffer.from([...Buffer.from("RIFF"), 22, 0, 0, 0, ...Buffer.from("WEBPVP8X"), 10, 0, 0, 0, 0, 0, 0, 0, 0x5f, 0xea, 0, 0x5f, 0xea, 0]),
+    };
+  };
+
+  it("se lee del encabezado, y una enorme o ilegible no se abre: se dice", async () => {
+    expect(imageSize(png)).toEqual({ width: 3, height: 2 });
+    expect(imageSize(await textPng(["a"]))).toEqual({ width: 900, height: 140 });
+    for (const bytes of Object.values(huge())) {
+      expect(imageSize(bytes)).toEqual({ width: 60_000, height: 60_000 });
+      expect(await ocrImage(bytes)).toBe("enorme");
+    }
+    expect(await ocrImage(Buffer.from("no es una imagen"))).toBe("enorme");
+    const { files, user } = await setup();
+    const f = await files.save(user.id, "enorme.png", huge().png);
+    const [p] = await describeAttachment({ files, ai: nobody() }, user.id, f);
+    expect((p as { text: string }).text).toMatch(/no se pudo leer: tiene demasiados píxeles.*no inventes lo que muestra/);
   });
 });

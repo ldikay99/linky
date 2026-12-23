@@ -4,6 +4,7 @@
  * archivos con la extensión `.ts`, y usa únicamente sintaxis de TypeScript que se borra al cargar.
  */
 
+import type { OcrLook } from "./ocrImages.ts";
 import type { PdfImage, PdfRead } from "./pdf.ts";
 import type { Query } from "../query/run.ts";
 import type { VideoFacts } from "./video.ts";
@@ -42,6 +43,8 @@ export type Job =
   | { op: "audio"; bytes: Uint8Array }
   /** PDF por páginas (extract/pdf.ts): su texto o, con `draw`, la imagen de esas páginas. */
   | { op: "pdf"; bytes: Uint8Array; draw?: number[] }
+  /** Una imagen para el lector de texto (extract/ocrImages.ts): cómo está la luz y, con `prepare`, enderezada y girada. */
+  | { op: "ocr"; bytes: Uint8Array; prepare: boolean }
   /** Consulta de una hoja (query/) o, sin `query`, de qué trata. `bytes`: el archivo o, si `ready`, sus tablas ya leídas. */
   | { op: "query"; bytes: Uint8Array; ext: string; name: string; ready: boolean; query?: Query; budget?: number; other?: { bytes: Uint8Array; ext: string; name: string; ready: boolean } }
   | { op: "page"; bytes: Uint8Array; /** Huella del guion de Linky. */ trusted: string };
@@ -53,6 +56,7 @@ export type JobResult =
   | { ok: true; page: { info: PageInfo; html: string } }
   | { ok: true; video: VideoFacts }
   | { ok: true; seconds: number }
+  | { ok: true; look: OcrLook }
   | { ok: true; converted: Converted } | { ok: true; derived: Derived } | { ok: true; done: true } | { ok: true; pdf: PdfRead } | { ok: true; images: PdfImage[] } | { ok: true; answer: string; whole?: boolean; tables?: Uint8Array; otherTables?: Uint8Array } | { ok: false; failure: "question"; detail: string } | { ok: false; failure: Failure; detail?: string };
 
 /** Error con motivo: los lectores lo lanzan y el hilo lo traduce a un `Failure`. */

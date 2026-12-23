@@ -5,7 +5,7 @@
  * node_modules y no se guarda nada en disco. Solo es el texto: no describe fotos, gráficas ni colores.
  *
  * Si la primera lectura sale mal (foto girada o torcida, sombra, letra pequeña, fondo transparente) se endereza y se prepara la
- * imagen (ocrImages.ts) y se intenta de nuevo. Lo que ni así se lee con seguridad no se entrega como texto.
+ * imagen (extract/ocrImages.ts) y se intenta de nuevo. Lo que ni así se lee con seguridad no se entrega como texto.
  *
  * Un lector para todo el servidor (es trabajo de CPU): las pasadas se reparten por turnos entre las personas, con tiempo
  * acotado, y se cierra tras un rato sin uso. Lo leído se recuerda en memoria por persona y adjunto.
@@ -13,7 +13,10 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { Page, Worker } from "tesseract.js";
-import { prepare, unevenLight, type Prepared } from "./ocrImages.js";
+import { fitsInMemory } from "./extract/imageSize.ts";
+import type { OcrLook } from "./extract/ocrImages.ts";
+import type { JobResult } from "./extract/types.ts";
+import { createIsolate } from "./isolate.js";
 
 const require = createRequire(import.meta.url);
 /** Cuánto puede tardar una pasada, cuánto se insiste con una imagen y cuánto espera el lector sin uso antes de cerrarse. */
@@ -24,8 +27,11 @@ const RETRY_MS = 5 * 60_000;
 const KEEP = 300;
 
 export type OcrRead = { text: string; confidence: number; /** Se leyó con dificultad: puede tener errores. */ doubtful: boolean };
-/** El texto leído; "sin_texto": no se halló texto que se pueda leer; "fallo": el lector no terminó. */
-export type OcrOutcome = OcrRead | "sin_texto" | "fallo";
+/**
+ * El texto leído; "sin_texto": no se halló texto que se pueda leer; "fallo": el lector no terminó; "enorme": declara más
+ * píxeles de los que se abren (o no dice cuántos).
+ */
+export type OcrOutcome = OcrRead | "sin_texto" | "fallo" | "enorme";
 
 let worker: Promise<Worker> | null = null;
 let idle: NodeJS.Timeout | undefined;
@@ -128,6 +134,13 @@ async function recognize(bytes: Uint8Array, adaptive: boolean): Promise<Pass> {
 
 // ---------------------------------------------------------------- una imagen
 
+/** Dibujar y medir va en un hilo aparte, con tiempo y memoria acotados. */
+const drawer = createIsolate({ concurrency: 1, timeoutMs: 20_000, memoryMb: 256 });
+async function look(bytes: Uint8Array, prepare: boolean): Promise<OcrLook> {
+  const r = await drawer.run<JobResult>({ op: "ocr", bytes, prepare }).catch(() => null);
+  return r?.ok && "look" in r ? r.look : { uneven: false, turns: [] };
+}
+
 const solid = (p: Pass) => p.good >= 3 && p.ratio >= 0.85 && p.confidence >= 82;
 const score = (p: Pass) => p.good * p.ratio;
 
@@ -145,8 +158,6 @@ async function read(bytes: Uint8Array, owner: string, signal?: AbortSignal): Pro
   const more = () => !signal?.aborted && Date.now() - started + last < IMAGE_MS;
 
   let best = await pass(bytes);
-  let prepared: Prepared | null = null;
-  const images = async () => (prepared ??= await prepare(bytes));
   const better = (p: Pass) => {
     if (score(p) > score(best)) best = p;
     return solid(best);
@@ -158,18 +169,18 @@ async function read(bytes: Uint8Array, owner: string, signal?: AbortSignal): Pro
 
   if (!solid(best)) {
     // Derecha (ya enderezada, ampliada y sobre un fondo que contraste) y, si no, en las otras tres posiciones.
-    const p = await images();
-    let turn = 0;
+    const { turns, uneven } = await look(bytes, true);
+    let turned: Uint8Array | undefined;
     let top = -1;
-    for (const degrees of p ? [0, 90, 270, 180] : []) {
+    for (const image of turns) {
       if (!more()) break;
-      const r = await pass(p!.turned(degrees));
-      if (score(r) > top) [top, turn] = [score(r), degrees];
+      const r = await pass(image);
+      if (score(r) > top) [top, turned] = [score(r), image];
       if (better(r)) break;
     }
     // Si nada salió bien, o hay sombra, también separando letra y fondo por zonas.
-    if (p && more() && (!solid(best) || (await unevenLight(bytes)))) fuller(await pass(p.turned(turn), true));
-  } else if ((await unevenLight(bytes)) && more()) {
+    if (turned && more() && (!solid(best) || uneven)) fuller(await pass(turned, true));
+  } else if ((await look(bytes, false)).uneven && more()) {
     // Con sombra, una lectura segura puede estar incompleta: se compara con la separación por zonas.
     fuller(await pass(bytes, true));
   }
@@ -192,7 +203,8 @@ export function ocrKnown(key: string): OcrOutcome | undefined {
 export async function ocrImage(bytes: Uint8Array, key?: string, signal?: AbortSignal): Promise<OcrOutcome> {
   const known = key ? ocrKnown(key) : undefined;
   if (known !== undefined) return known;
-  const value = await read(bytes, key?.split(":")[0] ?? "", signal).catch((): OcrOutcome => "fallo");
+  // Antes de que nadie la abra (ni el lector ni el dibujo).
+  const value = fitsInMemory(bytes) ? await read(bytes, key?.split(":")[0] ?? "", signal).catch((): OcrOutcome => "fallo") : "enorme";
   if (key && !signal?.aborted) {
     if (done.size >= KEEP) done.delete(done.keys().next().value!);
     done.set(key, { value, at: Date.now() });
