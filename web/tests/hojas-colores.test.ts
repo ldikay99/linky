@@ -111,6 +111,13 @@ describe("totales con subtotales", () => {
   it("uno que cuenta dos veces se señala con la fórmula que cuadra; los correctos pasan", () => {
     for (const mala of ["SUM(B2:B5)", "SUM(B2:B6)", "B2+B3+B5"]) expect(doubleCounts(parseSpec(plan([{ celda: "B7", formula: mala }])))).toEqual([expect.stringMatching(/B7.*cuenta dos veces.*Usa SUM\(B2,B5\)/)]);
     for (const buena of ["B2+B5", "SUM(B2,B5)", "SUM(B3:B4)+B6", "B2*2"]) expect(doubleCounts(parseSpec(plan([{ celda: "B7", formula: buena }])))).toEqual([]);
+    // Miles de sumas sobre toda la columna no traban el servidor.
+    const n = 5000;
+    const muchas = parseSpec({ formato: "xlsx", titulo: "Muchas", hojas: [{ nombre: "M", columnas: [{ titulo: "a" }, { titulo: "b" }], filas: Array.from({ length: n }, () => [1, 1]), formulas: [] }] });
+    muchas.hojas![0].formulas = Array.from({ length: n }, (_, i) => ({ celda: `B${i + 2}`, formula: `SUM(${Array.from({ length: 25 }, () => `B2:B${n}`).join(",")})` }));
+    const t = performance.now();
+    doubleCounts(muchas);
+    expect(performance.now() - t).toBeLessThan(3000);
     // Una columna donde cada fila sale de la anterior no son subtotales.
     const crece = { formato: "xlsx", titulo: "Ventas", hojas: [{ nombre: "Mes", columnas: [{ titulo: "Mes" }, { titulo: "Ventas" }], filas: [["Ene", 100], ["Feb", null], ["Mar", null], ["Total", null]], formulas: [{ celda: "B3", formula: "B2*1.1" }, { celda: "B4", formula: "B3" }, { celda: "B5", formula: "SUM(B2:B4)" }] }] };
     expect(doubleCounts(parseSpec(crece))).toEqual([]);

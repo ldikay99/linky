@@ -48,32 +48,56 @@ function sums(t: Table): Sum[] {
     }
   });
 }
-/** Una suma de la columna entre esas filas sin contar dos veces: un subtotal cuenta y lo que ya suma, no. Null si no hay subtotales. */
-function rootSum(col: number, rows: number[], all: Sum[]): string | null {
-  const inside = new Set(rows);
-  const covered = new Set<number>();
-  for (const s of all) if (s.col === col && inside.has(s.row)) for (const a of s.areas) if (col >= a.c1 && col <= a.c2) for (const r of rows) if (r !== s.row && r >= a.r1 && r <= a.r2) covered.add(r);
-  if (!covered.size) return null;
+/** Pasos que se gastan como mucho en revisar un documento: con miles de fórmulas, lo que falte se deja como vino. */
+const STEPS = 3_000_000;
+type Work = { left: number };
+/**
+ * Una suma de la columna entre esas zonas sin contar dos veces: un subtotal cuenta y lo que ya suma, no. Null si no hay subtotales.
+ * `end` es la última fila con datos. Cada zona se marca en sus extremos y la columna se recorre una sola vez.
+ */
+function rootSum(col: number, zones: Array<{ r1: number; r2: number }>, end: number, all: Sum[], work: Work): string | null {
+  const marks = (list: Array<{ r1: number; r2: number }>) => {
+    const at = new Int32Array(end + 2);
+    for (const z of list) if (z.r1 <= end && z.r2 >= z.r1) at[z.r1]++, at[Math.min(z.r2, end) + 1]--;
+    for (let r = 1; r <= end; r++) at[r] += at[r - 1];
+    return at;
+  };
+  work.left -= end + all.length;
+  if (work.left < 0) return null;
+  const inside = marks(zones);
+  const subs = all.filter((s) => s.col === col && s.row <= end && inside[s.row] > 0);
+  if (!subs.length) return null;
+  const parts = subs.flatMap((s) => s.areas.filter((a) => col >= a.c1 && col <= a.c2));
+  work.left -= end + parts.length;
+  if (work.left < 0) return null;
+  const covered = marks(parts);
   const runs: Array<[number, number]> = [];
-  for (const r of rows.filter((x) => !covered.has(x))) {
+  let twice = false;
+  for (let r = 1; r <= end; r++) {
+    if (inside[r] <= 0) continue;
+    if (covered[r] > 0) {
+      twice = true;
+      continue;
+    }
     const last = runs.at(-1);
     if (last && last[1] === r - 1) last[1] = r;
     else runs.push([r, r]);
   }
+  if (!twice) return null;
   const L = colLetter(col);
   return `SUM(${runs.map(([a, b]) => (a === b ? `${L}${a}` : `${L}${a}:${L}${b}`)).join(",")})`;
 }
 
 /** Los totales que cuentan dos veces lo mismo (un subtotal y además lo que ese subtotal ya suma), con la fórmula que sí cuadra. */
 export function doubleCounts(d: DocSpec): string[] {
+  const work: Work = { left: STEPS };
   return (d.hojas ?? []).flatMap((h) => {
     const all = sums(h);
     if (all.length < 2) return [];
     return all.flatMap((s) => {
       const cols = new Set(s.areas.flatMap((a) => (a.c1 === a.c2 ? [a.c1] : [])));
       for (const col of cols) {
-        const rows = [...new Set(s.areas.filter((a) => a.c1 === col && a.c2 === col).flatMap((a) => Array.from({ length: Math.min(a.r2, h.filas.length + 1) - a.r1 + 1 }, (_, i) => a.r1 + i)))].sort((a, b) => a - b);
-        const right = rootSum(col, rows, all);
+        const right = rootSum(col, s.areas.filter((a) => a.c1 === col && a.c2 === col), h.filas.length + 1, all, work);
         if (right) return [`Hoja «${h.nombre}», ${s.celda}: «${s.formula.replace(/^=/, "")}» cuenta dos veces, porque suma subtotales junto con las filas que esos subtotales ya suman. Usa ${cols.size === 1 && right.length < 280 ? right : "solo los subtotales"}.`];
       }
       return [];
@@ -102,9 +126,9 @@ export function ensureTotals(t: Table) {
   const end = t.filas.length + 1;
   t.filas.push(t.columnas.map((_, j) => (cols.includes(j) && !sheet ? sumOf(t.filas, j) : null)));
   const all = sheet ? sums(sheet) : [];
-  const rows = Array.from({ length: end - 1 }, (_, i) => i + 2);
+  const work: Work = { left: STEPS };
   const whole = (j: number) => `SUM(${colLetter(j + 1)}2:${colLetter(j + 1)}${end})`;
-  if (sheet) (sheet.formulas ??= []).push(...cols.map((j) => ({ celda: `${colLetter(j + 1)}${end + 1}`, formula: [rootSum(j + 1, rows, all)].find((f) => f && f.length < 300) ?? whole(j) })));
+  if (sheet) (sheet.formulas ??= []).push(...cols.map((j) => ({ celda: `${colLetter(j + 1)}${end + 1}`, formula: [rootSum(j + 1, [{ r1: 2, r2: end }], end, all, work)].find((f) => f && f.length < 300) ?? whole(j) })));
   label(t.filas.at(-1)!);
 }
 
