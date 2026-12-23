@@ -100,8 +100,8 @@ export async function describeAttachment(deps: { files: Files; ai: Ai }, userId:
   if (isImage(p.mediaType)) {
     // Plan B interno: nadie con visión la leyó; el lector del servidor saca el texto que trae (OCR).
     const f = await files.read(userId, p.id);
-    const read = f ? await ocrImage(f.bytes, `${userId}:${p.id}`) : null;
-    return [{ type: "text", text: read ? ocrText(ref, read.text) : unseenImage(ai, ref) }];
+    const read = f ? await ocrImage(f.bytes, `${userId}:${p.id}`, signal) : "fallo";
+    return [{ type: "text", text: typeof read === "object" ? ocrText(ref, read) : unseenImage(ai, ref, read) }];
   }
   if (p.mediaType.startsWith("audio/")) return [{ type: "text", text: await audio(deps, userId, p, signal) }];
 

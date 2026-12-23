@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { Rejected } from "./types.ts";
 
-export type PdfPage = { text: string; /** No trae texto y sí una imagen: es una hoja escaneada. */ scan: boolean };
+export type PdfPage = { text: string; /** Su contenido está (también) en la imagen de la página: hay que leerla como foto. */ scan: boolean };
 export type PdfRead = { pages: PdfPage[]; total: number };
 export type PdfImage = { page: number; bytes: Uint8Array };
 
@@ -47,6 +47,28 @@ function lines(items: Item[]): string {
   return out.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+/** Con menos letras que esto, se mira qué más trae la página. */
+const FEW_LETTERS = 600;
+
+/** Cuántas imágenes pinta una página, qué parte de la hoja cubren y cuántos trazos dibuja. */
+function drawing(list: { fnArray: number[]; argsArray: unknown[] }, ops: Record<string, number>, area: number) {
+  const pictures = new Set([ops.paintImageXObject, ops.paintInlineImageXObject, ops.paintImageMaskXObject, ops.paintImageXObjectRepeat]);
+  // Solo importa el área: el determinante de la matriz vigente (una imagen ocupa el cuadro unidad).
+  const det = (m: ArrayLike<number> | null | undefined) => (m ? Math.abs(m[0] * m[3] - m[1] * m[2]) : 1);
+  const stack: number[] = [];
+  let scale = 1, images = 0, paths = 0, covered = 0;
+  for (const [i, f] of list.fnArray.entries()) {
+    const args = list.argsArray[i] as unknown[] | null;
+    if (f === ops.save) stack.push(scale);
+    else if (f === ops.restore || f === ops.paintFormXObjectEnd) scale = stack.pop() ?? 1;
+    else if (f === ops.transform) scale *= det(args as number[] | null);
+    else if (f === ops.paintFormXObjectBegin) (stack.push(scale), (scale *= det(args?.[0] as number[] | null)));
+    else if (f === ops.constructPath) paths++;
+    else if (pictures.has(f)) (images++, (covered += scale / area));
+  }
+  return { images, paths, covered };
+}
+
 export async function readPdf(bytes: Uint8Array): Promise<PdfRead> {
   const { doc, ops } = await open(bytes);
   const pages: PdfPage[] = [];
@@ -56,11 +78,14 @@ export async function readPdf(bytes: Uint8Array): Promise<PdfRead> {
     const text = lines((await page.getTextContent()).items as Item[]);
     chars += text.length;
     let scan = false;
-    // Unas pocas letras sueltas (un sello, el número de la hoja) no son el contenido de la página.
-    if (text.replace(/\s/g, "").length < 40) {
-      const list = await page.getOperatorList();
-      const pictures = new Set([ops.paintImageXObject, ops.paintInlineImageXObject, ops.paintImageMaskXObject, ops.paintImageXObjectRepeat]);
-      scan = list.fnArray.some((f: number) => pictures.has(f));
+    const letters = text.replace(/\s/g, "").length;
+    if (letters < FEW_LETTERS) {
+      const [x0, y0, x1, y1] = page.view;
+      const drawn = drawing(await page.getOperatorList(), ops, Math.abs((x1 - x0) * (y1 - y0)) || 1);
+      // Unas pocas letras sueltas (un sello, el número de la hoja) no son el contenido de la página. Con algo más de texto
+      // (un encabezado, el pie de una firma) pero media hoja en imagen, lo demás está en la imagen. Sin nada de texto pero
+      // con muchos trazos, las letras vienen dibujadas.
+      scan = letters < 40 ? drawn.images > 0 || (!letters && drawn.paths >= 60) : drawn.covered >= 0.5;
     }
     pages.push({ text, scan });
     page.cleanup();

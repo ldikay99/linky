@@ -7,8 +7,9 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import PDFDocument from "pdfkit";
 import type { Ai } from "../server/ai/providers.js";
 import { describeAttachment } from "../server/files/describe.js";
+import { imageSize } from "../server/files/extract/imageSize.js";
 import { encodePng } from "../server/files/extract/images.js";
-import { closeOcr } from "../server/files/ocr.js";
+import { closeOcr, inTurn, ocrImage } from "../server/files/ocr.js";
 import { createFiles } from "../server/files/files.js";
 import { parsePages, ranges } from "../server/files/pages.js";
 import { fileToolsFor, runFileTool } from "../server/files/tools.js";
@@ -174,7 +175,7 @@ describe("imágenes y documentos largos", () => {
     const { files, user } = await setup();
     const f = await files.save(user.id, "tablero.png", BLANK);
     const [p] = await describeAttachment({ files, ai: ai({ sees: () => false, readAttachment: async () => null }) }, user.id, f);
-    expect((p as { text: string }).text).toMatch(/Es una imagen y no se pudo leer: hace falta un proveedor de IA que lea imágenes.*no inventes lo que muestra/);
+    expect((p as { text: string }).text).toMatch(/Es una imagen y no se pudo leer: el lector de texto del servidor no encontró en ella texto.*hace falta un proveedor de IA que lea imágenes.*no inventes lo que muestra/);
   }, 60_000);
 
   it("una captura con texto y sin nadie que la vea: va su texto leído con OCR, dicho como tal", async () => {
@@ -207,5 +208,152 @@ describe("imágenes y documentos largos", () => {
     expect(ranges([1, 2, 3, 7, 9, 10])).toBe("1 a 3, 7 y 9, 10");
     expect(fileToolsFor(["application/pdf", "text/csv"])).toEqual(["hoja_consultar", "archivo_leer"]);
     expect(fileToolsFor(["audio/mpeg"])).toEqual([]);
+  });
+});
+
+/** Ningún proveedor conectado ve: solo queda el lector del servidor. */
+const nobody = () => ai({ sees: () => false, readAttachment: async () => null });
+const LINES = ["Señor Muñoz: la reunión de coordinación", "será el miércoles a las 9:30.", "Año 2026: ¿cuánto costará? $1.250.000"];
+
+/** La captura, girada como queda una foto tomada de lado, o con una sombra encima. */
+async function photo(lines: string[], o: { degrees?: number; shade?: boolean } = {}): Promise<Buffer> {
+  const { createCanvas, loadImage } = await import("@napi-rs/canvas");
+  const shot = await loadImage(await textPng(lines));
+  const r = ((o.degrees ?? 0) * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(r)), sin = Math.abs(Math.sin(r));
+  const c = createCanvas(Math.round(shot.width * cos + shot.height * sin), Math.round(shot.width * sin + shot.height * cos));
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, c.width, c.height);
+  g.translate(c.width / 2, c.height / 2);
+  g.rotate(r);
+  g.drawImage(shot, -shot.width / 2, -shot.height / 2);
+  if (o.shade) {
+    g.resetTransform();
+    const dark = g.createLinearGradient(0, 0, c.width, c.height);
+    dark.addColorStop(0, "rgba(0,0,0,0)");
+    dark.addColorStop(1, "rgba(0,0,0,0.75)");
+    g.fillStyle = dark;
+    g.fillRect(0, 0, c.width, c.height);
+  }
+  return c.toBuffer("image/png");
+}
+
+describe("fotos difíciles sin nadie que las vea", () => {
+  it.each([
+    ["de lado", { degrees: 90 }],
+    ["al revés", { degrees: 180 }],
+    ["torcida", { degrees: 20 }],
+    ["con sombra", { shade: true }],
+    ["de lado y con sombra", { degrees: 90, shade: true }],
+  ])("%s: se endereza y se lee con tildes y ñ, sin letras inventadas", async (_name, how) => {
+    const read = await ocrImage(await photo(LINES, how));
+    expect(typeof read).toBe("object");
+    const { text } = read as { text: string };
+    expect(text).toContain("Señor Muñoz: la reunión de coordinación");
+    expect(text).toContain("será el miércoles a las 9:30.");
+    expect(text).toMatch(/Año 2026.*¿[Cc]uánto costará\? \$1\.250/);
+  }, 60_000);
+
+  it("dibujos sin letras: no se entrega como texto lo que solo parece letras", async () => {
+    const { createCanvas } = await import("@napi-rs/canvas");
+    const c = createCanvas(600, 400);
+    const g = c.getContext("2d");
+    g.fillStyle = "#8ab";
+    g.fillRect(0, 0, 600, 400);
+    for (let i = 0; i < 60; i++) {
+      g.strokeStyle = i % 2 ? "#123" : "#fc8";
+      g.lineWidth = 1 + (i % 6);
+      g.beginPath();
+      g.arc((i * 137) % 600, (i * 89) % 400, 10 + (i % 40), 0, 1 + (i % 5));
+      g.stroke();
+    }
+    expect(await ocrImage(c.toBuffer("image/png"))).toBe("sin_texto");
+  }, 60_000);
+});
+
+describe("PDF mixto y largo sin nadie que vea", () => {
+  /** Una página con un encabezado escrito y el cuerpo escaneado. */
+  const mixed = async () => {
+    const shot = await textPng(LINES);
+    return new Promise<Buffer>((resolve) => {
+      const d = new PDFDocument({ size: [600, 400], margin: 20 });
+      const out: Buffer[] = [];
+      d.on("data", (b: Buffer) => out.push(b));
+      d.on("end", () => resolve(Buffer.concat(out)));
+      d.fontSize(10).text("Alcaldía ficticia de San Ejemplo, radicado 0001, hoja uno de uno");
+      d.image(shot, 0, 60, { width: 600, height: 320 });
+      d.end();
+    });
+  };
+
+  it("encabezado escrito y cuerpo en imagen: van las dos cosas, y la búsqueda encuentra lo de la imagen ya leída", async () => {
+    const { files, user } = await setup();
+    const f = await files.save(user.id, "oficio.pdf", await mixed());
+    const [p] = await describeAttachment({ files, ai: nobody() }, user.id, f);
+    const text = (p as { text: string }).text;
+    expect(text).toContain("radicado 0001");
+    expect(text).toContain("[En la imagen de la página]");
+    expect(text).toContain("la reunión de coordinación");
+    const found = await runFileTool("archivo_leer", { archivo: f.id, buscar: "miercoles" }, { user, conversationId: "c", files, ai: nobody() });
+    expect(JSON.parse(found.text)).toMatchObject({ coincidencias: 1 });
+    expect(JSON.parse(found.text).avisos).toBeUndefined();
+  }, 60_000);
+
+  it("al pedir más hojas de las que se leen de una vez, las que sobran quedan pendientes, no como ilegibles", async () => {
+    const { files, user } = await setup();
+    const f = await files.save(user.id, "diez.pdf", await pdf(Array.from({ length: 10 }, () => "scan" as const)));
+    const r = await runFileTool("archivo_leer", { archivo: f.id, paginas: "1-10" }, { user, conversationId: "c", files, ai: nobody() });
+    const answer = JSON.parse(r.text);
+    expect(answer.contenido).toContain("[Página 8, texto leído con OCR del servidor]");
+    expect(answer.contenido).not.toContain("no se pudo leer");
+    expect(answer.avisos).toEqual(["Faltan por leer de lo que pediste: 9, 10."]);
+  }, 60_000);
+
+  it("el turno del lector se reparte: quien pide una hoja no espera todas las de otra persona, y lo cancelado no se hace", async () => {
+    const order: string[] = [];
+    const work = (name: string) => async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      order.push(name);
+    };
+    const stop = new AbortController();
+    const jobs = [inTurn("a", work("a1")), inTurn("a", work("a2")), inTurn("a", work("a3")), inTurn("b", work("b1"))];
+    const cancelled = inTurn("c", work("c1"), stop.signal);
+    stop.abort();
+    await expect(cancelled).rejects.toThrow("cancelado");
+    await Promise.all(jobs);
+    expect(order).toEqual(["a1", "a2", "b1", "a3"]);
+  });
+});
+
+describe("tamaño que declara una imagen", () => {
+  const u16 = (n: number) => [n & 255, n >> 8];
+  const png = Buffer.from(encodePng({ width: 3, height: 2, data: new Uint8ClampedArray(24) }));
+  /** Encabezados de pocos bytes que declaran 60 000 x 60 000 píxeles. */
+  const huge = () => {
+    const big = Buffer.from(png);
+    big.writeUInt32BE(60_000, 16);
+    big.writeUInt32BE(60_000, 20);
+    return {
+      png: big,
+      jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0xea, 0x60, 0xea, 0x60, 1, 1, 0x11, 0]),
+      // La pantalla dice 1 x 1; el cuadro, 60 000 x 60 000.
+      gif: Buffer.from([...Buffer.from("GIF89a"), ...u16(1), ...u16(1), 0, 0, 0, 0x2c, ...u16(0), ...u16(0), ...u16(60_000), ...u16(60_000), 0, 2, 0, 0x3b]),
+      webp: Buffer.from([...Buffer.from("RIFF"), 22, 0, 0, 0, ...Buffer.from("WEBPVP8X"), 10, 0, 0, 0, 0, 0, 0, 0, 0x5f, 0xea, 0, 0x5f, 0xea, 0]),
+    };
+  };
+
+  it("se lee del encabezado, y una enorme o ilegible no se abre: se dice", async () => {
+    expect(imageSize(png)).toEqual({ width: 3, height: 2 });
+    expect(imageSize(await textPng(["a"]))).toEqual({ width: 900, height: 140 });
+    for (const bytes of Object.values(huge())) {
+      expect(imageSize(bytes)).toEqual({ width: 60_000, height: 60_000 });
+      expect(await ocrImage(bytes)).toBe("enorme");
+    }
+    expect(await ocrImage(Buffer.from("no es una imagen"))).toBe("enorme");
+    const { files, user } = await setup();
+    const f = await files.save(user.id, "enorme.png", huge().png);
+    const [p] = await describeAttachment({ files, ai: nobody() }, user.id, f);
+    expect((p as { text: string }).text).toMatch(/no se pudo leer: tiene demasiados píxeles.*no inventes lo que muestra/);
   });
 });

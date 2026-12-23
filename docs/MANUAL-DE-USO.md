@@ -331,8 +331,10 @@ la de metas y dime quién no llegó». Linky revisa **todas las filas**, sin imp
   imágenes. Las primeras seis se leen al enviarlo; las demás, cuando las pidas.
 - **Una foto o una captura** se lee igual.
 - Si no hay un proveedor que lea imágenes (o ninguno pudo leerla en ese momento), Linky saca en su propio servidor el texto que
-  traen la foto o las hojas (OCR, en español), sin enviarlas a nadie. Es solo el texto: no firmas, sellos, fotos ni gráficas, y el
-  asistente lo sabe. Lo que no tenga texto legible te lo dice, con lo que hace falta. Tú sí las ves en el visor.
+  traen la foto o las hojas (OCR, en español), sin enviarlas a nadie. Endereza las fotos giradas o torcidas y soporta sombras, poco
+  contraste y páginas que mezclan texto e imagen. Es solo el texto: no firmas, sellos, fotos ni gráficas, y el asistente lo sabe.
+  Si algo se lee con dificultad, avisa que puede tener errores; lo que no tenga texto legible te lo dice, con lo que hace falta. La
+  letra muy borrosa o escrita a mano puede no leerse. Tú sí las ves en el visor.
 
 ### Fotos, videos y documentos de evidencia en una Task
 
