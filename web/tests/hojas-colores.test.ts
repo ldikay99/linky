@@ -58,6 +58,25 @@ describe("colores en una hoja hecha en el chat", () => {
     expect(sheetLook(parseSpec(s.spec).hojas![0].estilos)(1, s.spec.hojas![0].filas.findIndex((f) => f[1] === "Tablero") + 2, "1.1.1")?.fondo).toBe("E0B020");
   });
 
+  it("muchos colores sobre una hoja grande no traban el servidor, y pasarse del tope se dice", async () => {
+    const zona = Array.from({ length: 10 }, (_, i) => `A${i + 2}:AX5000`).join(",");
+    const grande = (n: number) => ({ formato: "xlsx", titulo: "Grande", hojas: [{ nombre: "Datos", columnas: Array.from({ length: 50 }, (_, i) => ({ titulo: `C${i}` })), filas: Array.from({ length: 5000 }, (_, r) => Array.from({ length: 50 }, (_, c) => `v${r}-${c}`)), estilos: Array.from({ length: n }, (_, i) => ({ celdas: zona, valor: `otro ${i}`, fondo: "#FFFF00" })) }] });
+    const sheet = parseSpec(grande(100)).hojas![0];
+    const look = sheetLook(sheet.estilos);
+    const t = performance.now();
+    sheet.filas.forEach((f, r) => f.forEach((v, c) => look(c + 1, r + 2, v)));
+    expect(performance.now() - t).toBeLessThan(4000);
+    expect(() => parseSpec(grande(101))).toThrow(/1010 zonas de celdas y el máximo es 1000/);
+  }, 20_000);
+
+  it("la última que se pide manda, y un fondo nuevo elige su letra", () => {
+    const l = (e: Parameters<typeof sheetLook>[0]) => sheetLook(e)(1, 3, "x");
+    expect(l([{ celdas: "A:A", fondo: "FFFFFF", color: "FF0000" }, { celdas: "A3", fondo: "000000" }])).toMatchObject({ fondo: "000000", color: expect.not.stringMatching("FF0000") });
+    expect(l([{ celdas: "A3", fondo: "FFFFFF" }, { celdas: "A3", color: "FF0000" }])).toMatchObject({ fondo: "FFFFFF", color: "FF0000" });
+    expect(l([{ celdas: "A3", fondo: "FFFFFF", negrita: true }, { celdas: "A1:B9", fondo: null }])).toEqual({ negrita: true });
+    expect(sheetLook([{ celdas: "A:A", fondo: "FFFFFF" }])(1, 1, "x")).toBeNull();
+  });
+
   it("se cambian por celdas, y lo que una hoja no lleva se dice", async () => {
     const r = change({ accion: "poner", en: "h1!B3", valores: { fondo: "#FFFF00", negrita: true } }, { accion: "poner", en: "Plan", valores: { rango: "A2:D2", fondo: null } });
     expect(r.done).toEqual([expect.stringMatching(/Plan.*, B3: fondo #FFFF00, negrita/i), expect.stringMatching(/A2:D2: sin fondo/)]);

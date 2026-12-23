@@ -289,6 +289,8 @@ export const docSpec = z
   .superRefine((d, ctx) => {
     // El contenido se describe una vez (secciones, hojas o diapositivas) y sirve para cualquier formato.
     const kinds = (["secciones", "hojas", "diapositivas"] as const).filter((k) => d[k]?.length);
+    const areas = (d.hojas ?? []).reduce((n, h) => n + (h.estilos ?? []).reduce((m, s) => m + s.celdas.split(",").length, 0), 0);
+    if (areas > L.styleAreas) ctx.addIssue({ code: "custom", path: ["hojas"], message: `los estilos nombran ${areas} zonas de celdas y el máximo es ${L.styleAreas}: usa rangos (A2:D40), columnas (D:D) o «valor» en vez de celda por celda` });
     if (kinds.length > 1) ctx.addIssue({ code: "custom", path: [kinds[1]], message: `el contenido va de una sola forma: «${kinds[0]}» o «${kinds[1]}», no las dos` });
     if (!kinds.length) ctx.addIssue({ code: "custom", path: [d.formato === "pptx" ? "diapositivas" : d.formato === "xlsx" || d.formato === "csv" ? "hojas" : "secciones"], message: "falta el contenido: secciones, hojas o diapositivas" });
     if (d.separador && d.formato !== "csv") ctx.addIssue({ code: "custom", path: ["separador"], message: "el separador es solo para CSV" });

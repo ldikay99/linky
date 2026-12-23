@@ -36,6 +36,8 @@ export const DOC_LIMITS = {
   sheets: 12,
   sheetRows: 5_000,
   sheetCols: 50,
+  /** Zonas de celdas con color o negrita en todo el libro. */
+  styleAreas: 1_000,
   /** Celdas de todo el libro. */
   totalCells: 120_000,
   slides: 60,
@@ -200,18 +202,31 @@ export const areaText = (a: CellArea) => {
 export type CellLook = { fondo?: string; color?: string; negrita?: boolean };
 /** Cómo se ve cada celda: lo último que se pidió manda. La fila 1 (los títulos) solo cambia si se nombra. */
 export function sheetLook(styles: SheetStyle[] | undefined): (col: number, row: number, value: unknown) => CellLook | null {
-  const list = (styles ?? []).flatMap((s) => (cellAreas(s.celdas) ?? []).map((a) => ({ s, a, want: s.valor === undefined ? null : plain(String(s.valor)).trim().toLowerCase() })));
+  const norm = (v: unknown) => plain(String(v ?? "")).trim().toLowerCase();
+  // De la última a la primera: la que manda se encuentra antes.
+  const list = (styles ?? []).flatMap((s) => (cellAreas(s.celdas) ?? []).map((a) => ({ s, a, want: s.valor === undefined ? null : norm(s.valor) }))).reverse();
   if (!list.length) return () => null;
-  let row = -1, here: typeof list = [];
-  return (col, r, value) => {
-    if (r !== row) (row = r), (here = list.filter((x) => r >= x.a.r1 && r <= x.a.r2 && (r > 1 || x.a.r2 !== Infinity)));
-    let look: CellLook | null = null;
-    for (const { s, a, want } of here) {
-      if (col < a.c1 || col > a.c2 || (want !== null && plain(String(value ?? "")).trim().toLowerCase() !== want)) continue;
+  // Entre un corte y el siguiente, todas las filas tienen las mismas zonas: se buscan una vez por tramo y columna.
+  const cuts = [...new Set(list.flatMap((x) => [x.a.r1, x.a.r2 + 1]).concat(1, 2))].filter(Number.isFinite).sort((a, b) => a - b);
+  let from = 0, until = 0;
+  let byCol = new Map<number, typeof list>();
+  return (col, row, value) => {
+    if (row < from || row >= until) {
+      from = cuts.findLast((c) => c <= row) ?? 0;
+      until = cuts.find((c) => c > row) ?? Infinity;
+      byCol = new Map();
+    }
+    let here = byCol.get(col);
+    if (!here) byCol.set(col, (here = list.filter(({ a }) => row >= a.r1 && row <= a.r2 && col >= a.c1 && col <= a.c2 && (row > 1 || a.r2 !== Infinity))));
+    if (!here.length) return null;
+    let look: CellLook | null = null, text: string | null = null, inked = false;
+    for (const { s, want } of here) {
+      if (want !== null && (text ??= norm(value)) !== want) continue;
       look ??= {};
-      if (s.fondo !== undefined) (look.fondo = s.fondo ?? undefined), delete look.color;
-      if (s.color !== undefined) look.color = s.color ?? undefined;
-      if (s.negrita !== undefined) look.negrita = s.negrita;
+      if (!inked && s.color !== undefined) (look.color = s.color ?? undefined), (inked = true);
+      if (!("fondo" in look) && s.fondo !== undefined) (look.fondo = s.fondo ?? undefined), (inked = true);
+      if (look.negrita === undefined && s.negrita !== undefined) look.negrita = s.negrita;
+      if (inked && "fondo" in look && look.negrita !== undefined) break;
     }
     // Sobre un fondo, la letra es la que se lee.
     if (look?.fondo && !look.color) look.color = inkOn(look.fondo);
