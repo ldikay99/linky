@@ -22,7 +22,7 @@ import { graficaDe, isChartRequest, relaxValues, temaDe } from "./lenient.js";
 import { SpecError, resolveDoc } from "./resolve.js";
 import { SPEC_KEYS, docSpec, type BlockSpec, type DocSpec } from "./spec.js";
 import { DOCUMENT_TOOLS, MODEL_KEYS } from "./tools.js";
-import { ensureAllTotals } from "./totals.js";
+import { doubleCounts, ensureAllTotals } from "./totals.js";
 
 export { DOCUMENT_TOOLS, MODEL_KEYS, SPEC_KEYS, buildDocument };
 export type { Built };
@@ -360,7 +360,10 @@ async function change(input: Input, ctx: DocContext): Promise<DocOutcome> {
   }
   if (changes.length) {
     for (const c of changes) if (c.accion === "agregar" && c.valores?.de && !c.valores.nodo) c.valores = await borrow(c.valores, ctx);
+    const before = new Set(doubleCounts(spec));
     const r = applyChanges(spec, changes);
+    const wrong = doubleCounts(r.spec).filter((x) => !before.has(x));
+    if (wrong.length) throw expected(wrong.slice(0, 5).join(" "), 422);
     spec = r.spec;
     done.push(...r.done);
   }
@@ -446,6 +449,9 @@ export async function runDocumentTool(name: string, input: Input, ctx: DocContex
     }
     const notes: string[] = [];
     const spec = ensureAllTotals(parseSpec(name === "diagrama_crear" ? diagramDoc(asked, notes) : withCover(asked), notes));
+    // Un total que cuenta dos veces no se entrega: se dice la fórmula que cuadra.
+    const wrong = doubleCounts(spec);
+    if (wrong.length) throw expected(wrong.slice(0, 5).join(" "), 422);
     const b = await buildDocument(spec, { image: imagesOf(ctx.files, ctx.user.id), author: authorOf(ctx.user) });
     b.notes.unshift(...notes.filter((n) => !b.notes.includes(n)));
     return await deliver(b, ctx, { changes: [] });

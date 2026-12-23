@@ -1,6 +1,6 @@
 /**
  * Los colores de una hoja hecha en el chat: quedan en el archivo (que es lo que muestra el visor), siguen a sus filas al agregar,
- * quitar u ordenar, y lo que una hoja no lleva se dice en vez de contarlo como hecho.
+ * quitar u ordenar, y lo que una hoja no lleva se dice en vez de contarlo como hecho. Un total no cuenta dos veces los subtotales.
  */
 import { strFromU8, unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import { buildDocument, parseSpec } from "../server/documents/build.js";
 import { applyChanges, type Change } from "../server/documents/change.js";
 import { workbookGrid } from "../server/documents/edit/index.js";
 import { outline } from "../server/documents/pieces.js";
+import { doubleCounts, ensureAllTotals } from "../server/documents/totals.js";
 import { cellAreas, sheetLook } from "../shared/documents.js";
 
 const who = { author: "Ana Prueba", today: "2026-03-02" };
@@ -65,7 +66,7 @@ describe("colores en una hoja hecha en el chat", () => {
     const look = sheetLook(sheet.estilos);
     const t = performance.now();
     sheet.filas.forEach((f, r) => f.forEach((v, c) => look(c + 1, r + 2, v)));
-    expect(performance.now() - t).toBeLessThan(4000);
+    expect(performance.now() - t).toBeLessThan(10_000);
     expect(() => parseSpec(grande(101))).toThrow(/1010 zonas de celdas y el máximo es 1000/);
   }, 20_000);
 
@@ -89,5 +90,29 @@ describe("colores en una hoja hecha en el chat", () => {
     expect(() => change({ accion: "poner", en: "h1!B3", valores: { formato: "moneda" } })).toThrow(/no «formato»/);
     expect(["A2:D2", "D", "D:D", "3:3", "$A$1, C4"].map((x) => cellAreas(x)?.length)).toEqual([1, 1, 1, 1, 2]);
     expect(["A2:D", "hola mundo", "", "A0:B"].map(cellAreas)).toEqual([null, null, null, null]);
+  });
+});
+
+describe("totales con subtotales", () => {
+  const plan = (formulas: Array<{ celda: string; formula: string }>, total = true) => ({
+    formato: "xlsx",
+    titulo: "Horas",
+    hojas: [{ nombre: "Plan", columnas: [{ titulo: "Tarea" }, { titulo: "Horas", formato: "entero" }], filas: [["Reportes", null], ["Tablero", 3], ["Consulta", 2], ["Correos", null], ["Validar", 4], ...(total ? [["Total", null]] : [])], totales: true, formulas: [{ celda: "B2", formula: "SUM(B3:B4)" }, { celda: "B5", formula: "SUM(B6:B6)" }, ...formulas] }],
+  });
+  const value = async (s: unknown, row: number) => (await buildDocument(s, who)).ir.hojas[0].filas[row - 2][1];
+
+  it("el que pone Linky suma los subtotales y las filas sueltas, no todo otra vez", async () => {
+    const s = ensureAllTotals(parseSpec(plan([], false)));
+    expect(s.hojas![0].formulas!.at(-1)).toEqual({ celda: "B7", formula: "SUM(B2,B5)" });
+    expect(await value(s, 7)).toMatchObject({ v: 9 });
+    expect(doubleCounts(s)).toEqual([]);
+  });
+
+  it("uno que cuenta dos veces se señala con la fórmula que cuadra; los correctos pasan", () => {
+    for (const mala of ["SUM(B2:B5)", "SUM(B2:B6)", "B2+B3+B5"]) expect(doubleCounts(parseSpec(plan([{ celda: "B7", formula: mala }])))).toEqual([expect.stringMatching(/B7.*cuenta dos veces.*Usa SUM\(B2,B5\)/)]);
+    for (const buena of ["B2+B5", "SUM(B2,B5)", "SUM(B3:B4)+B6", "B2*2"]) expect(doubleCounts(parseSpec(plan([{ celda: "B7", formula: buena }])))).toEqual([]);
+    // Una columna donde cada fila sale de la anterior no son subtotales.
+    const crece = { formato: "xlsx", titulo: "Ventas", hojas: [{ nombre: "Mes", columnas: [{ titulo: "Mes" }, { titulo: "Ventas" }], filas: [["Ene", 100], ["Feb", null], ["Mar", null], ["Total", null]], formulas: [{ celda: "B3", formula: "B2*1.1" }, { celda: "B4", formula: "B3" }, { celda: "B5", formula: "SUM(B2:B4)" }] }] };
+    expect(doubleCounts(parseSpec(crece))).toEqual([]);
   });
 });

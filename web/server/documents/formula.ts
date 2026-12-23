@@ -383,6 +383,18 @@ export function evaluate(f: Parsed, grid: Grid, self: { sheet: string; col: numb
 }
 
 /** Las referencias que usa una fórmula (para validar que apunten dentro del libro). */
+/** Lo que suma una fórmula que solo suma (SUM o «a+b»), por zonas. Null si hace otra cosa o solo copia una celda. */
+export function addends(f: Parsed): Array<{ sheet: string | null; c1: number; r1: number; c2: number; r2: number }> | null {
+  const out: Array<{ sheet: string | null; c1: number; r1: number; c2: number; r2: number }> = [];
+  const walk = (n: Node): boolean => {
+    if (n.t === "ref") return out.push({ sheet: n.r.sheet, c1: n.r.col, r1: n.r.row, c2: n.r.col, r2: n.r.row }) > 0;
+    if (n.t === "range") return out.push({ sheet: n.a.sheet, c1: Math.min(n.a.col, n.b.col), r1: Math.min(n.a.row, n.b.row), c2: Math.max(n.a.col, n.b.col), r2: Math.max(n.a.row, n.b.row) }) > 0;
+    if (n.t === "bin") return n.op === "+" && walk(n.a) && walk(n.b);
+    return n.t === "fn" && n.name === "SUM" && n.args.every(walk);
+  };
+  return f.node.t !== "ref" && f.node.t !== "range" && walk(f.node) ? out : null;
+}
+
 export function refsOf(f: Parsed): Ref[] {
   const out: Ref[] = [];
   const walk = (n: Node) => {
