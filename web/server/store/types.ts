@@ -98,6 +98,9 @@ export type FileQuota = { maxBytes: number; maxFiles: number };
 export type FileDocBody = { v: 1; /** El archivo de Drive del que se trajo y su versión (md5) al leerlo. */ drive?: { id: string; md5?: string }; spec?: unknown; autor?: string; fecha?: string; formato: string; cambios: string[]; medida?: { unidad: string; n: number }; /** Tamaño en pixeles de cada imagen. */ imagenes?: Record<string, { width: number; height: number }>; /** Los datos de un borrador de correo. */ correo?: { para?: string[]; cc?: string[]; cco?: string[]; asunto: string; texto: string; adjuntos?: string[] } };
 export type FileDoc = { fileId: string; userId: string; rootId: string; fromId: string | null; version: number; body: FileDocBody; createdAt: number };
 
+/** Un archivo con la conversación que lo usa y el documento del que es versión (rootId es su propio id si no es de ninguno). */
+export type LinkedFile = FileRow & { conversationId: string; rootId: string; version: number };
+
 export type FileUsage = { bytes: number; files: number };
 export type AddFileResult = { ok: true } | { ok: false; exceeded: "bytes" | "files"; usage: FileUsage };
 /** Lo necesario para borrar el contenido en disco de un adjunto. */
@@ -269,6 +272,8 @@ export interface Store extends AccessStore, AiStore, WorkStore, PuenteStore, Key
   /** Marca que una conversación usa esos adjuntos (ignora ids ajenos o inexistentes). Devuelve cuántos enlazó. */
   linkFiles(userId: string, conversationId: string, fileIds: string[]): Promise<number>;
   conversationFiles(userId: string, conversationId: string): Promise<string[]>;
+  /** Los archivos que usan las conversaciones de la persona (o solo una), del más reciente al más viejo. Uno usado en dos sale dos veces. */
+  linkedFiles(userId: string, o: { conversationId?: string; limit: number }): Promise<LinkedFile[]>;
   /** Anota el archivo como versión de un documento (ver FileDoc). Se borra con su archivo. */
   addFileDoc(d: FileDoc): Promise<void>;
   fileDoc(userId: string, fileId: string): Promise<FileDoc | null>;

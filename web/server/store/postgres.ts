@@ -575,6 +575,23 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
         ((await db.query("SELECT file_id FROM file_links WHERE user_id = $1 AND conversation_id = $2", [userId, conversationId])).rows as Row[]).map((r) => String(r.file_id)),
       );
     },
+    async linkedFiles(userId, o) {
+      if (o.conversationId !== undefined && !isUuid(o.conversationId)) return [];
+      return asUser(userId, async (db) =>
+        readable(
+          "files",
+          (
+            await db.query(
+              `SELECT f.*, l.conversation_id, coalesce(d.root_id, f.id) AS root_id, coalesce(d.version, 1) AS version
+               FROM file_links l JOIN files f ON f.id = l.file_id AND f.user_id = l.user_id LEFT JOIN file_docs d ON d.file_id = f.id AND d.user_id = f.user_id
+               WHERE l.user_id = $1 AND ($2::uuid IS NULL OR l.conversation_id = $2) ORDER BY f.created_at DESC, coalesce(d.version, 1) DESC, f.id LIMIT $3`,
+              [userId, o.conversationId ?? null, o.limit],
+            )
+          ).rows as Row[],
+          (r) => ({ ...toFile(userId, r), conversationId: String(r.conversation_id), rootId: String(r.root_id), version: Number(r.version) }),
+        ),
+      );
+    },
     async addFileDoc(d) {
       await asUser(d.userId, (db) =>
         db.query("INSERT INTO file_docs (file_id, user_id, root_id, from_id, version, body, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)", [d.fileId, d.userId, d.rootId, d.fromId, d.version, sealed.fileDoc.seal(d.userId, d.fileId, d.body), d.createdAt]),

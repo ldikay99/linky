@@ -437,6 +437,18 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     },
     conversationFiles: async (userId, conversationId) =>
       (db.prepare("SELECT file_id FROM file_links WHERE user_id = ? AND conversation_id = ?").all(userId, conversationId) as Row[]).map((r) => String(r.file_id)),
+    linkedFiles: async (userId, o) =>
+      readable(
+        "files",
+        db
+          .prepare(
+            `SELECT f.*, l.conversation_id, coalesce(d.root_id, f.id) AS root_id, coalesce(d.version, 1) AS version
+             FROM file_links l JOIN files f ON f.id = l.file_id AND f.user_id = l.user_id LEFT JOIN file_docs d ON d.file_id = f.id AND d.user_id = f.user_id
+             WHERE l.user_id = $user AND ($chat IS NULL OR l.conversation_id = $chat) ORDER BY f.created_at DESC, coalesce(d.version, 1) DESC, f.id LIMIT $limit`,
+          )
+          .all({ $user: userId, $chat: o.conversationId ?? null, $limit: o.limit }) as Row[],
+        (r) => ({ ...toFile(userId, r), conversationId: String(r.conversation_id), rootId: String(r.root_id), version: Number(r.version) }),
+      ),
     async addFileDoc(d) {
       db.prepare("INSERT INTO file_docs (file_id, user_id, root_id, from_id, version, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(d.fileId, d.userId, d.rootId, d.fromId, d.version, sealed.fileDoc.seal(d.userId, d.fileId, d.body), d.createdAt);
     },

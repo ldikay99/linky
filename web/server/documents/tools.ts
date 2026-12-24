@@ -173,17 +173,17 @@ const RULES =
 export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: Record<string, unknown> }> = [
   {
     name: "documento_crear",
-    description: `Crea un documento de texto (informe, carta, acta, propuesta, manual) en Word (docx), PDF, texto (txt), Markdown (md), página web (html), RTF u OpenDocument (odt), con tablas y gráficas. Una gráfica es un bloque: {"tipo": "grafica", "grafica": "columnas", "titulo": "…", "categorias": ["Ene", "Feb"], "series": [{"nombre": "Ventas", "valores": [12, 15]}], "ejeY": "Millones"}. El aspecto va en tema (claro, oscuro, vidrio) y paleta. Para uno que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
+    description: `Crea un documento de texto (informe, carta, acta, propuesta, manual) en Word (docx), PDF, texto (txt), Markdown (md), página web (html), RTF u OpenDocument (odt), con tablas y gráficas. Una gráfica es un bloque: {"tipo": "grafica", "grafica": "columnas", "titulo": "…", "categorias": ["Ene", "Feb"], "series": [{"nombre": "Ventas", "valores": [12, 15]}], "ejeY": "Millones"}. El aspecto va en tema (claro, oscuro, vidrio) y paleta. Para uno que ya existe, aquí o en otro chat, también en otro formato, usa documento_cambiar. ${RULES}`,
     schema: object({ formato: pick(["docx", "pdf", "odt", "txt", "md", "html", "rtf"], "El que pida; si no dice, docx."), ...common, ...page, portada: object({ detalle: list({ type: "string" }, "Líneas bajo el título: para quién, periodo…") }), secciones: sections }, ["formato", "titulo", "secciones"]),
   },
   {
     name: "hoja_crear",
-    description: `Crea una hoja de cálculo o unos datos: Excel (xlsx) con formatos, fórmulas y gráficas, OpenDocument (ods), o CSV, TSV, JSON, JSON por líneas (jsonl) y XML. Para una que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
+    description: `Crea una hoja de cálculo o unos datos: Excel (xlsx) con formatos, fórmulas y gráficas, OpenDocument (ods), o CSV, TSV, JSON, JSON por líneas (jsonl) y XML. Para una que ya existe, aquí o en otro chat, también en otro formato, usa documento_cambiar. ${RULES}`,
     schema: object({ formato: pick(["xlsx", "ods", "csv", "tsv", "json", "jsonl", "xml"], "El que pida; si no dice, xlsx."), ...common, hojas: list(sheet), separador: pick([",", ";", "\t"], "Solo csv.") }, ["formato", "titulo", "hojas"]),
   },
   {
     name: "presentacion_crear",
-    description: `Crea una presentación en PowerPoint (pptx), PDF, OpenDocument (odp) o página web (html: un solo archivo que se pasa con teclado o dedo, se acomoda al celular y abre sin internet): portada, agenda, secciones, columnas, comparaciones, cifras grandes, citas, gráficas, diagramas, imágenes, cierre y notas del orador. Una idea por lámina y poco texto: lo demás va en notas. Si devuelve avisos, corrígelos con documento_cambiar antes de responder. Para una que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
+    description: `Crea una presentación en PowerPoint (pptx), PDF, OpenDocument (odp) o página web (html: un solo archivo que se pasa con teclado o dedo, se acomoda al celular y abre sin internet): portada, agenda, secciones, columnas, comparaciones, cifras grandes, citas, gráficas, diagramas, imágenes, cierre y notas del orador. Una idea por lámina y poco texto: lo demás va en notas. Si devuelve avisos, corrígelos con documento_cambiar antes de responder. Para una que ya existe, aquí o en otro chat, también en otro formato, usa documento_cambiar. ${RULES}`,
     schema: object({ formato: pick(["pptx", "pdf", "html", "odp"], "Si no dice, pptx."), plantilla: str("Id de una presentación o plantilla que subió la persona: las láminas salen con su diseño."), ...common, diapositivas: list(slide) }, ["formato", "titulo", "diapositivas"]),
   },
   {
@@ -194,10 +194,10 @@ export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: 
   {
     name: "documento_cambiar",
     description:
-      "Cambia un documento de la conversación, creado aquí o subido por la persona (Word, Excel, PowerPoint, también los de antes de 2007; OpenDocument, HTML, CSV, código y texto), sin volver a escribirlo: solo lo que se pide; lo demás queda igual. Más estilo, «glass» u oscuro: {\"tema\": \"vidrio\"} u \"oscuro\" (fondo oscuro en PDF y HTML), y paleta. Sirve para el tipo, los colores, el orden o el tamaño de una gráfica, textos, filas, celdas, secciones, hojas o diapositivas, para pasarlo a otro formato (con «formato»), para sacar una gráfica, tabla o diagrama como imagen (formato png con «solo») y para volver a una versión anterior (con «volver»). " +
+      "Cambia un documento de esta conversación o de otro chat, creado aquí o subido por la persona (Word, Excel, PowerPoint, también los de antes de 2007; OpenDocument, HTML, CSV, código y texto), sin volver a escribirlo: solo lo que se pide; lo demás queda igual. Más estilo, «glass» u oscuro: {\"tema\": \"vidrio\"} u \"oscuro\" (fondo oscuro en PDF y HTML), y paleta. Sirve para el tipo, los colores, el orden o el tamaño de una gráfica, textos, filas, celdas, secciones, hojas o diapositivas, para pasarlo a otro formato (con «formato»), para sacar una gráfica, tabla o diagrama como imagen (formato png con «solo») y para volver a una versión anterior (con «volver»). " +
       "Cada llamada crea una versión nueva y conserva la anterior; junta en una sola todos los cambios del pedido. Las piezas se nombran con la referencia del «esquema» que devuelven estas herramientas (doc, s2, s2.b3, h1, h1.g1, d4, d4.grafica) o con su título. En un archivo subido, lee antes su esquema con documento_leer: p3, t1, i1 en Word; h1, h1!B2:C9 y h1.g1 en Excel, con las filas y columnas de la hoja; d3, d3.c1 y d3.t1 en PowerPoint; d3, d3.t1 y d3.i1 en una presentación HTML, o t4 e i1 en una página; l12 en un texto.",
     schema: object({
-      id: str("Id del documento; sin él, el último de la conversación."),
+      id: str("Id del documento; sin él, el último de la conversación. El de otro chat lo da memoria_buscar."),
       cambios: list(
         object(
           {
@@ -245,7 +245,7 @@ export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: 
   },
   {
     name: "documento_leer",
-    description: "Lee un documento de la conversación, creado aquí o subido, para cambiarlo: su esquema (las referencias que usa documento_cambiar), sus versiones y, con «en», el contenido completo de unas piezas.",
+    description: "Lee un documento de esta conversación o de otro chat (con su id), creado aquí o subido, para cambiarlo: su esquema (las referencias que usa documento_cambiar), sus versiones y, con «en», el contenido completo de unas piezas.",
     schema: object({ id: str("Id del documento; sin él, el último de la conversación."), en: list({ type: "string" }, "Referencias a leer completas, por ejemplo s1.b2 o h1; doc: todo.") }),
   },
   {

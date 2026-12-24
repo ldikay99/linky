@@ -135,7 +135,7 @@ async function open(ctx: DocContext, id: unknown): Promise<Opened> {
 /** El documento pedido (o el último de la conversación): el que armó Linky, o el archivo de la persona tal cual. */
 async function openAny(ctx: DocContext, id: unknown): Promise<Opened | { file: Uploaded; doc: FileDoc | null }> {
   const wanted = typeof id === "string" && id.trim() ? id.trim() : await ctx.files.lastDocument(ctx.user.id, ctx.conversationId);
-  if (!wanted) throw expected("En esta conversación todavía no hay un documento creado.", 404);
+  if (!wanted) throw expected("En esta conversación todavía no hay un documento creado. Si está en otro de sus chats, búscalo con memoria_buscar y usa su id: así conserva todo lo que tiene.", 404);
   const f = await ctx.files.read(ctx.user.id, wanted);
   if (!f) throw expected("Documento no encontrado.", 404);
   const doc = await ctx.files.documentOf(ctx.user.id, wanted);

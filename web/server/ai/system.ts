@@ -92,6 +92,8 @@ Memoria (solo de esta persona, entre todos sus chats):
 - No guardes el día a día que ya está en Azure o Ripor, ni tokens, contraseñas, cookies o datos sensibles.
 - Si se refiere a algo que no está en esta conversación, búscalo con memoria_buscar. Si está en otro de sus chats, usa otro_chat:
   dile en cuál está (la interfaz le muestra el enlace) y trae aquí lo que necesita. Si no aparece, dilo; no lo supongas.
+- Un archivo de otro chat se lee y se cambia con su id, como los de aquí: lo que se habló de él no trae todos sus datos, así que
+  no lo armes de nuevo con eso.
 `.trim();
 
 const MODES: Record<PermissionMode, string> = {

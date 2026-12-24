@@ -442,6 +442,61 @@ async function setup(backend: Backend) {
   return { t, files, user, other, conv, cards, ctx, run };
 }
 
+describe.each(BACKENDS)("un archivo de otro chat (%s)", (backend) => {
+  it("se encuentra por su nombre o por lo hablado, se cambia con todo lo que tenía y queda en este chat; el original no se toca", async () => {
+    const { t, files, user, conv, ctx, run } = await setup(backend);
+    const made = await run("hoja_crear", book());
+    const last = await run("documento_cambiar", { cambios: [{ accion: "celdas", en: "h1", valores: { B2: 40 } }] });
+    const nuevo = await t.store.createConversation(user.id, "Nuevo");
+    const here = { ...ctx(user, nuevo), store: t.store };
+
+    // Sin id, aquí no hay nada que cambiar: dice cómo encontrarlo.
+    const none = await run("documento_cambiar", { cambios: [{ accion: "quitar", en: "h2" }] }, here);
+    expect(none).toMatchObject({ ok: false, text: expect.stringContaining("memoria_buscar") });
+
+    // Sale por su nombre aunque no se haya guardado nada de lo hablado, y solo su última versión.
+    const found = (await runTool("memoria_buscar", { consulta: "el Excel de ventas" }, here)).text;
+    expect(found).toContain(`«Ventas v2.xlsx» id=${last.json.id}`);
+    expect(found).toContain("chat «Chat»");
+    expect(found).not.toContain(String(made.json.id));
+    const chat = (await runTool("otro_chat", { chat: conv, consulta: "ventas" }, here)).text;
+    expect(chat).toContain(`id=${last.json.id}`);
+    expect(chat).not.toContain(String(made.json.id));
+
+    const done = await run("documento_cambiar", { id: last.json.id, cambios: [{ accion: "agregar", en: "h1", valores: { filas: [["Occidente", 5, 6, null]] } }] }, here);
+    expect(done.ok, done.text).toBe(true);
+    const [datos, notas] = await sheets((await files.read(user.id, String(done.json.id)))!.bytes);
+    expect(datos.data.map((r) => r[0])).toEqual(["Región", "Norte", "Sur", "Oriente", "Occidente", "Total"]);
+    expect(datos.data[1].slice(0, 3)).toEqual(["Norte", 40, 13]);
+    expect(notas.data).toEqual([["Nota"], ["Revisar Oriente"]]);
+    expect(await t.store.conversationFiles(user.id, nuevo)).toEqual([done.json.id]);
+    expect((await sheets((await files.read(user.id, String(last.json.id)))!.bytes))[0].data).toHaveLength(5);
+    // Ya se trabaja aquí: no vuelve a salir como de otro chat, y sin id es el de siempre.
+    expect((await runTool("memoria_buscar", { consulta: "el Excel de ventas" }, here)).text).not.toContain("Archivos en otros chats");
+    expect((await run("documento_leer", {}, here)).json.id).toBe(done.json.id);
+  });
+
+  it("nunca muestra ni abre el de otra persona, ni el de un mensaje que no se atendió", async () => {
+    const { t, files, user, other, conv, ctx, run } = await setup(backend);
+    const made = await run("hoja_crear", book());
+    const suyo = await t.store.createConversation(other.id, "Suyo");
+    const as = { ...ctx(other, suyo), store: t.store };
+    expect((await runTool("memoria_buscar", { consulta: "ventas" }, as)).text).toBe("Sin resultados en la memoria.");
+    expect((await runTool("otro_chat", { chat: conv, consulta: "ventas" }, as)).ok).toBe(false);
+    expect((await run("documento_cambiar", { id: made.json.id, cambios: [{ accion: "quitar", en: "h2" }] }, as)).ok).toBe(false);
+    expect(await t.store.linkedFiles(other.id, { conversationId: conv, limit: 10 })).toEqual([]);
+
+    const up = await files.save(user.id, "Nómina.csv", Buffer.from("a,b\n1,2"));
+    await files.link(user.id, conv, [up.id]);
+    const nuevo = { ...ctx(user, await t.store.createConversation(user.id, "Nuevo")), store: t.store };
+    const seen = async () => [(await runTool("memoria_buscar", { consulta: "nómina" }, nuevo)).text, (await runTool("otro_chat", { chat: conv, consulta: "nómina" }, nuevo)).text];
+    for (const text of await seen()) expect(text).toContain(up.id);
+    const file = { id: up.id, name: up.name, mediaType: up.mediaType, kind: "text" as const, size: up.size };
+    await t.store.saveConversation(user.id, conv, { transcript: [{ id: "1", role: "user", createdAt: 1, text: "algo que no es de trabajo", attachments: [file], frenado: true }] as never, history: { messages: [], previews: {} } as never });
+    for (const text of await seen()) expect(text).not.toContain(up.id);
+  });
+});
+
 describe.each(BACKENDS)("versiones en %s", (backend) => {
   it("un cambio sobre el id de una versión anterior va sobre la última: no se pierde lo que se cambió en medio", async () => {
     const { t, files, user, run } = await setup(backend);

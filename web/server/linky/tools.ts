@@ -832,12 +832,12 @@ const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<strin
   },
   {
     name: "memoria_buscar",
-    description: "Busca en los recuerdos de la persona y en sus otros chats. Dice en cuál chat está cada cosa, con su id.",
+    description: "Busca en los recuerdos de la persona y en sus otros chats, también los archivos que quedaron en ellos. Dice en cuál chat está cada cosa, con su id.",
     schema: { type: "object", properties: { consulta: { type: "string", description: "Qué buscar." } }, required: ["consulta"], additionalProperties: false },
   },
   {
     name: "otro_chat",
-    description: "Trae a esta conversación lo que se habló en otro chat de la misma persona sobre algo, y le muestra el enlace para abrirlo.",
+    description: "Trae a esta conversación lo que se habló en otro chat de la misma persona sobre algo y sus archivos con su id, y le muestra el enlace para abrirlo.",
     schema: {
       type: "object",
       properties: { chat: { type: "string", description: "Id del chat (sale en memoria_buscar)." }, consulta: { type: "string", description: "Qué se necesita de ese chat." } },
