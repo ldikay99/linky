@@ -442,6 +442,23 @@ async function setup(backend: Backend) {
   return { t, files, user, other, conv, cards, ctx, run };
 }
 
+describe.each(BACKENDS)("lo que ya está (%s)", (backend) => {
+  it("dice cuánto dan los totales, y pedir algo que ya está no guarda otra versión igual", async () => {
+    const { files, user, cards, run } = await setup(backend);
+    const made = await run("hoja_crear", book());
+    expect(made.json.totales).toEqual({ Datos: { Enero: 38, Febrero: 30, Suma: 68 } });
+    const next = await run("documento_cambiar", { cambios: [{ accion: "celdas", en: "h1", valores: { B2: 20 } }] });
+    expect(next.json).toMatchObject({ version: 2, totales: { Datos: { Enero: 46, Febrero: 30, Suma: 76 } } });
+    const same = await run("documento_cambiar", { id: made.json.id, cambios: [{ accion: "celdas", en: "h1", valores: { B2: 20 } }] });
+    expect(same.json).toMatchObject({ id: next.json.id, sinCambios: expect.stringContaining("Ya estaba así"), totales: next.json.totales });
+    expect((await run("documento_leer", {})).json).toMatchObject({ id: next.json.id, totales: next.json.totales });
+    expect(cards).toHaveLength(2);
+    expect(await files.versions(user.id, String(made.json.id))).toHaveLength(2);
+    // Con un nombre o un formato nuevos sí es otro archivo.
+    expect((await run("documento_cambiar", { formato: "csv", cambios: [{ accion: "celdas", en: "h1", valores: { B2: 20 } }] })).json.formato).toBe("csv");
+  });
+});
+
 describe.each(BACKENDS)("un archivo de otro chat (%s)", (backend) => {
   it("se encuentra por su nombre o por lo hablado, se cambia con todo lo que tenía y queda en este chat; el original no se toca", async () => {
     const { t, files, user, conv, ctx, run } = await setup(backend);

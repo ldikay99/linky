@@ -4,6 +4,7 @@
  * adjunto cifrado de la persona en esa conversación (mismo almacén, cuota y borrado que los demás), anotado como versión de su
  * documento, y el chat muestra su tarjeta.
  */
+import { isDeepStrictEqual } from "node:util";
 import { DOC_FORMATS, DOC_LIMITS, fileBase, type BlockIR, type DocFormat, type DocIR } from "../../shared/documents.js";
 import type { Attachment, FileKind } from "../../shared/protocol.js";
 import { expected, isExpected } from "../errors.js";
@@ -106,6 +107,19 @@ function diagramDoc(input: Input, notes: string[]): Input {
   return { formato, titulo: d.titulo, autoria: false, ...look, secciones: [{ titulo: "", bloques: [{ tipo: "diagrama", ...d }] }] };
 }
 
+/** Cuánto da cada total de las hojas: así el asistente lo sabe sin volver a tocar ni leer el archivo. */
+function totalsOf(ir: DocIR): { totales?: Record<string, Record<string, string | number>> } {
+  const out: Record<string, Record<string, string | number>> = {};
+  for (const h of (ir.hojas ?? []).filter((x) => x.totales).slice(0, 12)) {
+    const last = (h.filas.at(-1) ?? []).slice(0, 26).flatMap((c, i) => {
+      const v = c !== null && typeof c === "object" ? c.v : c;
+      return typeof v === "number" ? [[h.columnas[i]?.titulo || String(i + 1), Math.round(v * 1e6) / 1e6] as const] : [];
+    });
+    if (last.length) out[h.nombre] = Object.fromEntries(last);
+  }
+  return Object.keys(out).length ? { totales: out } : {};
+}
+
 /** Guarda lo armado como versión del documento, muestra su tarjeta y le cuenta al asistente qué quedó. */
 async function deliver(b: Built, ctx: DocContext, o: { name?: string; from?: FileDoc | null; changes: string[]; /** Sobre qué versión se trabajó, si no era la que se nombró. */ base?: string }): Promise<DocOutcome> {
   const base = fileBase((o.name ?? b.spec.nombre ?? b.spec.titulo).replace(EXTENSION, ""));
@@ -120,7 +134,7 @@ async function deliver(b: Built, ctx: DocContext, o: { name?: string; from?: Fil
   const unit = b.measure && `${b.measure.n} ${b.measure.n === 1 ? b.measure.unidad : `${b.measure.unidad}s`}`;
   return {
     ok: true,
-    text: JSON.stringify({ ...ids[0], ...(o.base ? { base: o.base } : {}), ...(ids.length > 1 ? { archivos: ids } : {}), formato: b.format, tamano: unit ?? (/^(png|jpg|webp|svg)$/.test(b.format) ? "una imagen" : b.format === "odt" ? "las páginas las reparte el programa al abrirlo" : "sin páginas (es un archivo de texto)"), ...(o.changes.length ? { cambios: o.changes } : {}), ...(b.notes.length ? { avisos: b.notes } : {}), esquema: outline(b.spec, 60) }),
+    text: JSON.stringify({ ...ids[0], ...(o.base ? { base: o.base } : {}), ...(ids.length > 1 ? { archivos: ids } : {}), formato: b.format, ...totalsOf(b.ir), tamano: unit ?? (/^(png|jpg|webp|svg)$/.test(b.format) ? "una imagen" : b.format === "odt" ? "las páginas las reparte el programa al abrirlo" : "sin páginas (es un archivo de texto)"), ...(o.changes.length ? { cambios: o.changes } : {}), ...(b.notes.length ? { avisos: b.notes } : {}), esquema: outline(b.spec, 60) }),
   };
 }
 
@@ -364,6 +378,11 @@ async function change(input: Input, ctx: DocContext): Promise<DocOutcome> {
     const r = applyChanges(spec, changes);
     const wrong = doubleCounts(r.spec).filter((x) => !before.has(x));
     if (wrong.length) throw expected(wrong.slice(0, 5).join(" "), 422);
+    // Pedir lo que ya está no es una versión nueva: la persona vería dos archivos iguales.
+    if (!back && !input.formato && !input.solo && !input.nombre && isDeepStrictEqual(r.spec, spec)) {
+      const ir = resolveDoc(spec, { author: from.who.author, today: from.who.today ?? today() });
+      return { ok: true, text: JSON.stringify({ id: from.id, nombre: from.name, sinCambios: "Ya estaba así: es el mismo archivo y no se guardó otra versión.", ...totalsOf(ir), ...(relaxedNotes.length ? { avisos: relaxedNotes } : {}), esquema: outline(spec) }) };
+    }
     spec = r.spec;
     done.push(...r.done);
   }
@@ -413,6 +432,7 @@ async function read(input: Input, ctx: DocContext): Promise<DocOutcome> {
       ...(later ? { ultimaVersion: later.id } : {}),
       titulo: d.spec.titulo,
       ...(d.doc?.body.medida ? { tamano: d.doc.body.medida } : {}),
+      ...(d.spec.hojas ? totalsOf(resolveDoc(d.spec, { author: d.who.author, today: d.who.today ?? today() })) : {}),
       esquema: outline(d.spec),
       ...content,
       ...(versions.length > 1 ? { versiones: versions.slice(-12).map((v) => ({ id: v.id, nombre: v.name, cambios: v.changes })) } : {}),
