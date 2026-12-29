@@ -3,7 +3,7 @@
  * reporta (Ripor) y qué eventos son reuniones de trabajo (Google). Nada es obligatorio: está para verlo y corregirlo.
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import type { AzureProfile, AzureProfilePatch, MeetingItem, RiporDefaults } from "../../../../shared/protocol";
+import type { AzureProfile, AzureProfilePatch, MeetingItem, MeetingList, RiporDefaults } from "../../../../shared/protocol";
 import { Schemas, fieldErrors } from "../../../../shared/schemas";
 import { api } from "../../api";
 import { Icon } from "../../ui/icons";
@@ -176,15 +176,16 @@ export function RiporSetupSection({ onChanged }: { onChanged: () => void }) {
   );
 }
 
-const readMeetings = () => api.meetings(WEEKS).then((r) => (r.error && !r.items.length ? Promise.reject(new Error(r.error)) : r.items));
+const readMeetings = () => api.meetings(WEEKS).then((r) => (r.error && !r.items.length ? Promise.reject(new Error(r.error)) : r));
 
 export function MeetingsSection() {
-  const { data: items, setData, error, load } = useLoad<MeetingItem[]>(readMeetings);
+  const { data, setData, error, load } = useLoad<MeetingList>(readMeetings);
   const toast = useToast();
   const title = "Tus reuniones de trabajo";
-  if (!items) return <Section title={title} wait="Leyendo tu calendario de las últimas semanas…" error={error} onRetry={load} />;
+  if (!data) return <Section title={title} wait="Leyendo tu calendario de las últimas semanas…" error={error} onRetry={load} />;
+  const { items, notice } = data;
   const classify = async (m: MeetingItem, action: "confirm" | "ignore") => {
-    const mark = (status: MeetingItem["status"]) => setData((xs) => xs?.map((x) => (x.title === m.title ? { ...x, status } : x)) ?? null);
+    const mark = (status: MeetingItem["status"]) => setData((d) => d && { ...d, items: d.items.map((x) => (x.title === m.title ? { ...x, status } : x)) });
     mark(action === "confirm" ? "confirmed" : "ignored");
     try {
       await api.classifyMeeting(m.title, action);
@@ -195,7 +196,13 @@ export function MeetingsSection() {
   };
   return (
     <Section title={title} wait="" error={null} onRetry={load}>
-      <p className="muted small">{items.length ? "Solo las de trabajo cuentan como horas. Las que dejes sin marcar te las pregunta cuando aparezcan en tu día." : "No tienes eventos en las últimas semanas."}</p>
+      {notice && (
+        <div className="notice notice--error">
+          <Icon name="alert" size={16} />
+          <span>{notice}</span>
+        </div>
+      )}
+      <p className="muted small">{items.length ? "Solo las de trabajo cuentan como horas. Las que dejes sin marcar te las pregunta cuando aparezcan en tu día." : notice ? "Sin eventos en las cuentas que sí se leyeron." : "No tienes eventos en las últimas semanas."}</p>
       {!!items.length && (
         <ul className="meetings__list">
           {items.map((m) => (
@@ -203,6 +210,7 @@ export function MeetingsSection() {
               <span className="meeting__title">
                 {m.title}
                 {(m.times ?? 1) > 1 && <small> · {m.times} veces</small>}
+                {m.accounts && <small> · {m.accounts.join(" y ")}</small>}
               </span>
               <div className="seg" role="group" aria-label={m.title}>
                 <button type="button" aria-pressed={m.status === "confirmed"} className={m.status === "confirmed" ? "is-on" : ""} onClick={() => void classify(m, "confirm")}>

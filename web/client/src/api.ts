@@ -14,7 +14,7 @@ import type { AssignableRole, PermissionMode } from "../../shared/roles";
 import type { BridgeSetup, BridgeStatus, BrowserLap, SheetLimit, SheetPreview, SheetView, SheetsView } from "../../shared/puente";
 import { MSG } from "../../shared/messages";
 import type { PlanFormatInput, PlanSuggestion, PlanTabAction } from "../../shared/plan";
-import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, Connector, ConnectorId, ConnectorsResponse, FilePreview, FileVersion, MeetingItem, AzureProfile, AzureProfilePatch, RiporDefaults, SessionInfo, StreamEvent, ApprovalPart, EvidenceEdit, LoginAttemptEntry } from "../../shared/protocol";
+import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, Connector, ConnectorId, ConnectorsResponse, FilePreview, FileVersion, MeetingList, AzureProfile, AzureProfilePatch, RiporDefaults, SessionInfo, StreamEvent, ApprovalPart, EvidenceEdit, LoginAttemptEntry } from "../../shared/protocol";
 
 let csrf = "";
 export const setCsrf = (v: string) => {
@@ -184,9 +184,13 @@ export const api = {
   disconnectAzure: (organizationUrl: string) => request<{ ok: true }>("POST", "/api/connectors/azure/disconnect", { organizationUrl }),
   login: (which: "google" | "ripor" | "chat") => request<{ ok: true }>("POST", `/api/connectors/${which}/login`, {}),
   logoutConnector: (which: "google" | "ripor" | "chat") => request<{ ok: true }>("POST", `/api/connectors/${which}/logout`, {}),
-  googleStart: () => request<{ url: string }>("POST", "/api/connectors/google/oauth/start", {}),
-  googleFinish: (code: string, state: string) => request<{ ok: true; account: string }>("POST", "/api/connectors/google/oauth/finish", { code, state }),
+  /** `extra`: para una cuenta adicional de solo lectura. */
+  googleStart: (extra = false) => request<{ url: string }>("POST", "/api/connectors/google/oauth/start", extra ? { extra } : {}),
+  googleFinish: (code: string, state: string) => request<{ ok: true; account: string; extra?: true }>("POST", "/api/connectors/google/oauth/finish", { code, state }),
   googleDisconnect: () => request<{ ok: true }>("POST", "/api/connectors/google/oauth/disconnect", {}),
+  loginGoogleExtra: (email: string) => request<{ ok: true }>("POST", "/api/connectors/google/extra/login", { email }),
+  connectExtraCalendar: (address: string) => request<{ ok: true; account: string }>("POST", "/api/connectors/google/extra/calendar", { address }),
+  disconnectGoogleExtra: (email: string) => request<{ ok: true }>("POST", "/api/connectors/google/extra/disconnect", { email }),
   bridgeStart: () => request<{ url: string }>("POST", "/api/connectors/google/puente/start", {}),
   bridgeStatus: () => request<BridgeStatus>("GET", "/api/connectors/google/puente"),
   bridgeJoin: (body: { codigo: string; correo: string; version: number }) => request<{ cuenta: string }>("POST", "/api/connectors/google/puente/join", body),
@@ -243,7 +247,7 @@ export const api = {
   saveAzureProfile: (patch: AzureProfilePatch) => request<AzureProfile>("PUT", "/api/connectors/azure/profile", patch, CONNECTOR_WAIT_MS.save),
   riporSetup: () => request<RiporDefaults>("GET", "/api/connectors/ripor/setup", undefined, CONNECTOR_WAIT_MS.riporRead),
   saveRiporSetup: (s: { project: string; task: string; transport: string }) => request<{ ok: true }>("POST", "/api/connectors/ripor/setup", s, CONNECTOR_WAIT_MS.save),
-  meetings: (weeks: number) => request<{ items: MeetingItem[]; error?: string }>("GET", `/api/connectors/google/meetings?weeks=${weeks}`, undefined, CONNECTOR_WAIT_MS.meetings),
+  meetings: (weeks: number) => request<MeetingList>("GET", `/api/connectors/google/meetings?weeks=${weeks}`, undefined, CONNECTOR_WAIT_MS.meetings),
   classifyMeeting: (title: string, action: "confirm" | "ignore") => request<{ ok: true }>("POST", "/api/connectors/google/meetings", { title, action }, CONNECTOR_WAIT_MS.save),
 
   memory: () => request<{ facts: MemoryFact[]; chunks: number; semantic: boolean }>("GET", "/api/memory"),

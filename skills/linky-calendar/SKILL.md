@@ -22,6 +22,15 @@ transcripción y notas `application/vnd.google-apps.document`, chat `text/plain`
 descripción, organizador, número de asistentes y la respuesta de la persona (`ACCEPTED`, `NEEDS-ACTION`…). Las rechazadas y
 canceladas no aparecen. `holidays` lista festivos si la persona tiene ese calendario.
 
+## Varias cuentas de Google
+
+La persona puede tener, además de la principal, otras cuentas de solo lectura (`google login --account <correo>`, o solo su calendario con
+`calendar connect --extra`; en la web, **Conectores → Google → Agregar otra cuenta de Google**). Entonces cada evento trae `cuentas` (de cuáles viene) y el
+día, `cuentas` con las que se leyeron. La misma reunión en dos calendarios sale **una vez**: no la sumes de nuevo.
+
+Si una cuenta tiene `ok: false`, sus reuniones **faltan**: díselo a la persona con el nombre de la cuenta y su `motivo`; nunca digas que ese día no tuvo
+reuniones. Los adjuntos solo se bajan de la principal.
+
 ## Si la exportación no llega
 
 Linky reintenta la exportación con espera creciente (unos 2 minutos como máximo). Si no llega, lee la **vista del

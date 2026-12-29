@@ -4,7 +4,7 @@
  * Windows, macOS y Linux.
  */
 import { execFile, execFileSync } from "node:child_process";
-import { access, lstat, rm } from "node:fs/promises";
+import { access, lstat, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { linkyDataDir } from "../security/paths.js";
@@ -12,10 +12,15 @@ import { openBrowserCount, sharedBrowserProfileDir } from "./shared.js";
 
 export type OrphanProcess = { pid: number; name: string };
 
-const profileDirs = (dataDir?: string) => [sharedBrowserProfileDir(dataDir), path.join(linkyDataDir(dataDir), "browser-profiles", "google-chat")];
+/** El perfil de siempre, el anterior de Google Chat y los de las cuentas de Google adicionales (`google-…`). */
+async function profileDirs(dataDir?: string): Promise<string[]> {
+  const root = path.join(linkyDataDir(dataDir), "browser-profiles");
+  const google = (await readdir(root).catch(() => [] as string[])).filter((n) => n.startsWith("google-"));
+  return [sharedBrowserProfileDir(dataDir), ...google.map((n) => path.join(root, n))];
+}
 
-function linkyProfileDirs(dataDir?: string): string[] {
-  return profileDirs(dataDir).map((d) => d.toLowerCase().replace(/\\/g, "/"));
+async function linkyProfileDirs(dataDir?: string): Promise<string[]> {
+  return (await profileDirs(dataDir)).map((d) => d.toLowerCase().replace(/\\/g, "/"));
 }
 
 /** Lo que Chrome deja en la carpeta del perfil mientras la usa (`lockfile` en Windows; `Singleton*` en macOS y Linux). */
@@ -26,7 +31,7 @@ const LOCKS = ["lockfile", "SingletonLock", "SingletonSocket", "SingletonCookie"
  * navegador de Linky vivo y no hace falta listar los procesos del sistema (en Windows, PowerShell tarda de 1 a 12 s).
  */
 export async function profileInUse(dataDir?: string): Promise<boolean> {
-  const marks = profileDirs(dataDir).flatMap((d) => LOCKS.map((f) => path.join(d, f)));
+  const marks = (await profileDirs(dataDir)).flatMap((d) => LOCKS.map((f) => path.join(d, f)));
   return (await Promise.all(marks.map((m) => lstat(m).then(() => true, () => false)))).some(Boolean);
 }
 
@@ -65,7 +70,7 @@ async function listProcesses(): Promise<Array<{ pid: number; name: string; cmd: 
 /** Procesos de navegador que usan el perfil de Linky (excluye este proceso). */
 export async function findOrphanBrowsers(dataDir?: string): Promise<OrphanProcess[]> {
   if (!(await profileInUse(dataDir))) return [];
-  const dirs = linkyProfileDirs(dataDir);
+  const dirs = await linkyProfileDirs(dataDir);
   return (await listProcesses())
     .filter((p) => p.pid !== process.pid)
     .filter((p) => /chrome|msedge|chromium|headless_shell/i.test(p.name))
@@ -104,12 +109,13 @@ export async function cleanupLinkyBrowsers(dataDir?: string): Promise<{ killed: 
   // Bloqueos que Chrome deja si se cerró a la fuerza (solo si ya no queda ningún proceso del perfil).
   const locksRemoved: string[] = [];
   if (!(await findOrphanBrowsers(dataDir)).length) {
-    const profile = sharedBrowserProfileDir(dataDir);
-    for (const f of ["SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile"]) {
-      const p = path.join(profile, f);
-      if (await exists(p)) {
-        await rm(p, { force: true }).catch(() => undefined);
-        locksRemoved.push(f);
+    for (const profile of await profileDirs(dataDir)) {
+      for (const f of ["SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile"]) {
+        const p = path.join(profile, f);
+        if (await exists(p)) {
+          await rm(p, { force: true }).catch(() => undefined);
+          locksRemoved.push(f);
+        }
       }
     }
   }

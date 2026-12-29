@@ -22,6 +22,7 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Cookies de sesión de Ripor | Secreto | Llavero o bóveda | Igual que el PAT |
 | Sesión de Google | Secreto | Perfil del navegador de Linky (`<datos>/browser-profiles/`) | Carpeta de la persona fuera del repositorio; cookies cifradas por el navegador |
 | Permiso de la cuenta de Google (refresh token de «Continuar con Google») | Secreto | Llavero o bóveda | Igual que el PAT; solo lectura de Calendar y Gmail. Desconectar lo borra y lo revoca en Google. El de acceso dura una hora y no se escribe a disco |
+| Cuentas de Google adicionales (solo lectura) | Secreto | Cada una aparte: su perfil (`<datos>/browser-profiles/google-<id>`), su permiso o su dirección iCal en el llavero o la bóveda | Igual que los de la principal, sin compartir cookies ni permisos. `<datos>/google-cuentas.json` (`0600`) guarda solo el correo, la forma de conexión y la fecha |
 | Llave del puente de Google de cada persona | Secreto | Sus propiedades en Apps Script; en la base, solo su huella | 256 bits al azar, en la cabecera `Authorization` sobre `https`; se revoca al desconectar, desactivar la cuenta, cambiar su correo o borrar sus datos |
 | Código para conectar Google o Ripor | Secreto | En la base, solo su huella | Un solo uso, 10 minutos y una sola persona |
 | Enlace entrante de un espacio de Google Chat | Secreto | Base de la web (`chat_spaces`) | AES-256-GCM con la clave de quien lo puso; solo `https://chat.googleapis.com`; no se vuelve a mostrar |
@@ -203,6 +204,7 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
 | Desconectar Azure (`azure logout --org`) | El PAT de esa organización, su cookie de sesión, la cookie de sesión anterior a las organizaciones y su registro | El PAT sin organización (cuenta `pat`) y el token en Azure, hasta que la persona lo revoque |
 | Desconectar Ripor | La sesión guardada | La sesión en ripor.co |
 | Desconectar Google | Cierra la sesión de Google en el perfil. Con el puente, borra la llave y lo leído; el puente quita su activador en la siguiente vuelta | La carpeta del perfil. El permiso en Google se quita en myaccount.google.com/permissions |
+| Desconectar una cuenta de Google adicional | Cierra su sesión o revoca su permiso, borra su perfil o su dirección iCal y la quita de la lista | La cuenta principal y las demás adicionales |
 
 - Owner en el equipo de la persona usa su `~/.linky` de siempre (en `multi` y en `single`): "Borrar mis datos" no toca esa carpeta ni sus credenciales
   y en disco borra solo `scratch/<id>`.

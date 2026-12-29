@@ -125,7 +125,7 @@ export type RetryPolicy = {
 
 /** Dobles para pruebas: abrir el navegador, esperar, reloj y avisos de progreso (stderr por defecto). */
 export type BrowserDeps = {
-  openBrowser?: (o: { headless: boolean; dataDir?: string }) => Promise<import("playwright-core").BrowserContext>;
+  openBrowser?: (o: { headless: boolean; dataDir?: string; account?: string }) => Promise<import("playwright-core").BrowserContext>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   log?: (m: string) => void;

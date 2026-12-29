@@ -25,6 +25,7 @@ import { loadIcalAddress, probeIcal } from "../calendar/ical.js";
 import { googleAccount, hasGoogleSession } from "../chat/browser.js";
 import { loadChatConfig } from "../chat/config.js";
 import { chatWebhook } from "../chat/webhook.js";
+import { extraFailure, extraFix, loadGoogleExtras, type ExtraVia } from "../google/accounts.js";
 import { googleLink } from "../google/api.js";
 import { bridgeNotice, loadBridge } from "../google/bridge.js";
 import { googleAccessToken, GoogleAuthError } from "../google/oauth.js";
@@ -54,6 +55,8 @@ export type Check = {
   navegador?: boolean;
   /** Cuenta con la que quedó conectado (nombre o correo). */
   cuenta?: string;
+  /** Solo una cuenta de Google adicional: cómo está conectada. */
+  forma?: ExtraVia;
   /** Vencimiento de la credencial (YYYY-MM-DD), si se conoce. */
   vence?: string;
 };
@@ -290,6 +293,33 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
     }
   }
 
+  // Cuentas de Google adicionales (solo lectura): cada una se revisa por su lado, con su propio perfil o permiso.
+  if (want("google")) {
+    const extras = await loadGoogleExtras(opts.dataDir);
+    if (extras.length) {
+      const { EXTRA_READS, probeExtra } = await import("../google/extras.js");
+      const store = await resolveRiporSecretStore();
+      for (const x of extras) {
+        checks.push(
+          (async (): Promise<Check> => {
+            const base = { area: `google adicional ${x.email}`, cuenta: x.email, forma: x.via };
+            const lee = `${EXTRA_READS[x.via]}, solo lectura`;
+            const fix = `npm run linky -- ${x.via === "ical" ? "calendar connect --extra" : `google login --account ${x.email}`}`;
+            const expired = { ...base, ok: false, detail: `${x.email}: ${extraFix(x)}`, fix, fallo: "vencida" as const };
+            const browser = !opts.skipBrowser && !browserForbidden();
+            if (browser && x.via === "navegador") await processes; // ese navegador es de este comando, no un huérfano
+            try {
+              const ok = await probeExtra(store, x, { dataDir: opts.dataDir, browser });
+              return ok === false ? expired : { ...base, ok: true, detail: lee };
+            } catch (e) {
+              return falloDe(e) === "vencida" ? expired : { ...base, ok: false, detail: `${x.email}: ${extraFailure(x, e).motivo}`, fallo: "sin_respuesta" };
+            }
+          })(),
+        );
+      }
+    }
+  }
+
   if (want("chat")) {
     const space = chatWebhook();
     const chat = space || browserForbidden() ? null : await loadChatConfig(opts.dataDir);
@@ -361,10 +391,11 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
   if (want("avisos")) checks.push(linkyUpdateCheck());
 
   // "chat", las reglas del sprint y las actualizaciones son informativos: no hacen fallar el diagnóstico. Con la
-  // dirección iCal, Calendar funciona sin la sesión del navegador: esa sesión (Gmail, Chat) también es informativa.
+  // dirección iCal, Calendar funciona sin la sesión del navegador: esa sesión (Gmail, Chat) también es informativa. Igual cada cuenta
+  // de GitHub y las de Google adicionales: lo demás sigue funcionando sin ellas.
   const informative = new Set(["chat", "dev", "linky", "azure sprint", "azure ceco", "azure equipo", ...(ical?.ok ? ["google"] : [])]);
   const done = (await Promise.all(checks)).filter((c) => c !== null);
-  return { ok: done.filter((c) => !informative.has(c.area) && !c.area.startsWith("github ")).every((c) => c.ok), checks: done };
+  return { ok: done.filter((c) => !informative.has(c.area) && !/^(github|google adicional) /.test(c.area)).every((c) => c.ok), checks: done };
 }
 
 /** Entre una consulta al repo remoto y la siguiente: `git fetch` tarda unos segundos y en la web lo pide cada persona. */

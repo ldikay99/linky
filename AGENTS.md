@@ -41,6 +41,10 @@ pida (`linky_profile`): lo puesto a mano no se vuelve a cambiar.
 Cuando la persona lo pida o haga falta:
 
 - **Reuniones:** `calendar meetings --weeks 3` y `calendar confirm|ignore --title` con lo que diga que es de trabajo.
+- **Otra cuenta de Google** (trabaja para dos empresas, por ejemplo): `google login --account <correo>` abre su propia ventana; de esa cuenta
+  Linky solo lee Calendar y Gmail. Solo su calendario: `calendar connect --extra`. Las reuniones y los correos de todas entran en el día, cada uno
+  con su cuenta, y la misma reunión en dos calendarios cuenta una vez. Ripor, Chat, Drive y todo lo que se escribe siguen con la
+  principal. Quitarla: `google disconnect --account <correo>`.
 - **Inicio y cierre en Google Chat:** `chat login` (chat de reporte) y `chat template` con el formato de su área.
 - **Desarrollo:** `dev azure` busca con su token de Azure los repos donde subió cambios y los vincula (sin carpetas ni rutas);
   muéstrale la lista y quita los que no son de trabajo con `dev remove`. Otro repo: `dev add`. Los repos personales (también de

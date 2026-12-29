@@ -13,6 +13,9 @@ navegador ni crear un proyecto de Google Cloud.
 
 Si «Continuar con Google» (OAuth) está configurado, tiene prioridad sobre el puente.
 
+El puente lee solo la cuenta con la que la persona entra a Linky. Si trabaja con otra cuenta de Google, en **Conectores › Google › Agregar otra cuenta
+de Google** suma su calendario con la dirección secreta iCal (o, si está configurado, con «Continuar con Google», que trae también sus correos).
+
 ## Dos maneras, según a dónde llega Google
 
 La persona no elige nada: pulsa **Conectar Google** y el puente prueba si Google alcanza a Linky.

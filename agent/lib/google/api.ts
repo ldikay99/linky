@@ -12,11 +12,11 @@ import { googleAccessToken, googleClient, GoogleAuthError, loadGoogleAccount, ty
 
 export type GoogleLink = { account: GoogleAccount; client: GoogleClient; fetchImpl?: typeof fetch };
 
-/** La cuenta conectada por OAuth, o null: entonces se lee como siempre (navegador o dirección iCal). */
-export async function googleLink(): Promise<GoogleLink | null> {
+/** La cuenta conectada por OAuth (o esa adicional), o null: entonces se lee como siempre (navegador o dirección iCal). */
+export async function googleLink(extra?: string): Promise<GoogleLink | null> {
   const client = googleClient();
   if (!client) return null;
-  const account = await loadGoogleAccount(await openSecretStore()).catch(() => null);
+  const account = await loadGoogleAccount(await openSecretStore(), extra).catch(() => null);
   return account ? { account, client } : null;
 }
 
@@ -51,6 +51,7 @@ async function get<T>(link: GoogleLink, source: GoogleSource, url: string): Prom
 type ApiTime = { date?: string; dateTime?: string; timeZone?: string };
 type ApiEvent = {
   id: string;
+  iCalUID?: string;
   status?: string;
   summary?: string;
   description?: string;
@@ -74,6 +75,13 @@ function timeOf(t: ApiTime | undefined): IcsTime | undefined {
   return Number.isNaN(utcMs) ? undefined : { utcMs, allDay: false, wall: [0, 0, 0, 0, 0, 0] };
 }
 
+/** El permiso de una cuenta adicional; si ya no está, es una sesión por volver a conectar (nunca un día vacío). */
+export async function extraLink(email: string, source: GoogleSource): Promise<GoogleLink> {
+  const link = await googleLink(email);
+  if (!link) throw new GoogleReadError("sesion", source, `${source}: no hay permiso guardado de ${email}.`);
+  return link;
+}
+
 /** Los días pedidos del calendario principal, con una sola consulta (las recurrencias ya vienen desplegadas). */
 export async function googleCalendarDays(link: GoogleLink, days: string[], timeZone: string): Promise<Map<string, DayEvent[]>> {
   const sorted = [...days].sort();
@@ -89,7 +97,7 @@ export async function googleCalendarDays(link: GoogleLink, days: string[], timeZ
       const start = timeOf(e.start);
       if (!start) continue;
       events.push({
-        uid: e.id,
+        uid: e.iCalUID ?? e.id,
         summary: e.summary ?? "(sin título)",
         description: e.description ? htmlToText(e.description) : undefined,
         location: e.location,

@@ -8,6 +8,7 @@ import { useSession } from "../../state/session";
 import { EmptyState } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
 import { BridgeConnect, ChatSpace, Sheets } from "./Google";
+import { GoogleAccounts } from "./GoogleAccounts";
 import { AreaChatAccount } from "./AreaChat";
 import { RiporButton } from "./RiporButton";
 import { HuPermissionSection } from "../azure/HuPermission";
@@ -21,6 +22,9 @@ export const STATE_TEXT: Record<Connector["state"], string> = { connected: "Cone
 
 const ORDER: ConnectorId[] = ["azure", "google", "ripor", "chat", "dev", "github"];
 const NAME: Record<ConnectorId, string> = { azure: "Azure DevOps", google: "Google", ripor: "Ripor", chat: "Google Chat", dev: "Repositorios", github: "GitHub" };
+
+/** Como se muestra: con la cuenta principal de Google bien y una adicional sin leer, el conector pide revisarse. */
+const shownState = (c: Connector): Connector["state"] => (c.state === "connected" && c.googleExtras?.some((x) => x.state !== "connected") ? "attention" : c.state);
 
 /**
  * Estado de los conectores. Cada uno se lee y se refresca por su lado: aparece apenas responde, y uno lento o caído no
@@ -64,7 +68,7 @@ export function useConnectors() {
   const required = (["azure", "google", "ripor"] as const).map((id) => items[id]);
   const aggregate: Connector["state"] | "busy" = required.some((c) => c?.state === "disconnected")
     ? "disconnected"
-    : data?.connectors.some((c) => c.state === "attention")
+    : data?.connectors.some((c) => shownState(c) === "attention")
       ? "attention"
       : required.some((c) => !c)
         ? "busy"
@@ -372,8 +376,8 @@ function RiporConnect({ onDone }: { onDone?: () => void }) {
   );
 }
 
-/** Sin ventana de inicio de sesión (servidor del área): la persona pega la sesión de Ripor o la dirección iCal. */
-function PasteConnect({ which, onDone }: { which: "google" | "ripor"; onDone?: () => void }) {
+/** Sin ventana de inicio de sesión (servidor del área): la persona pega la sesión de Ripor o la dirección iCal. `extra`: la de otra cuenta. */
+export function PasteConnect({ which, extra, onDone }: { which: "google" | "ripor"; extra?: boolean; onDone?: () => void }) {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState(false);
@@ -393,7 +397,7 @@ function PasteConnect({ which, onDone }: { which: "google" | "ripor"; onDone?: (
         setBusy(true);
         setServerError(null);
         try {
-          await (ripor ? api.connectRipor(value.trim()) : api.connectCalendar(value.trim()));
+          await (ripor ? api.connectRipor(value.trim()) : extra ? api.connectExtraCalendar(value.trim()) : api.connectCalendar(value.trim()));
           setValue("");
           setTouched(false);
           toast("ok", ripor ? "Ripor conectado." : "Calendar conectado.");
@@ -406,7 +410,7 @@ function PasteConnect({ which, onDone }: { which: "google" | "ripor"; onDone?: (
       }}
     >
       <Field
-        label={ripor ? "Sesión de Ripor" : "Dirección secreta de Calendar"}
+        label={ripor ? "Sesión de Ripor" : extra ? "Dirección secreta del otro calendario" : "Dirección secreta de Calendar"}
         error={error}
         hint={
           ripor ? (
@@ -415,7 +419,7 @@ function PasteConnect({ which, onDone }: { which: "google" | "ripor"; onDone?: (
             </>
           ) : (
             <>
-              En Calendar: <em>Configuración → tu calendario → Dirección secreta en formato iCal</em>.
+              En Calendar{extra ? ", con la otra cuenta" : ""}: <em>Configuración → tu calendario → Dirección secreta en formato iCal</em>.
             </>
           )
         }
@@ -443,26 +447,27 @@ function PasteConnect({ which, onDone }: { which: "google" | "ripor"; onDone?: (
   );
 }
 
-/** Va a Google y vuelve a esta misma página ya conectado (ver googleReturn.ts). */
-function GoogleSignIn({ again, quiet }: { again?: boolean; quiet?: boolean }) {
+/** Va a Google y vuelve a esta misma página ya conectado (ver googleReturn.ts). `extra`: para una cuenta adicional; `label`, su texto. */
+export function GoogleSignIn({ again, quiet, extra, label, size }: { again?: boolean; quiet?: boolean; extra?: boolean; label?: string; size?: "sm" }) {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   return (
     <Button
       variant={quiet ? "ghost" : "primary"}
+      size={size}
       icon="external"
       loading={busy}
       onClick={async () => {
         setBusy(true);
         try {
-          window.location.assign((await api.googleStart()).url);
+          window.location.assign((await api.googleStart(extra)).url);
         } catch (e) {
           toast("error", (e as Error).message);
           setBusy(false);
         }
       }}
     >
-      {again ? "Volver a conectar Google" : "Continuar con Google"}
+      {label ?? (again ? "Volver a conectar Google" : "Continuar con Google")}
     </Button>
   );
 }
@@ -750,7 +755,8 @@ export function Reveal({ label, icon = "plus", hidden, children }: { label: stri
 }
 
 function ConnectorCard({ c, busy, onChanged }: { c: Connector; busy: boolean; onChanged: (ids: ConnectorId[]) => void }) {
-  const [open, setOpen] = useState(c.state !== "connected" && !c.optional);
+  const shown = shownState(c);
+  const [open, setOpen] = useState(shown !== "connected" && !c.optional);
   const session = useSession();
   const interactive = session?.interactiveLogin !== false;
   const signIn = !interactive && session?.googleSignIn === true;
@@ -758,9 +764,11 @@ function ConnectorCard({ c, busy, onChanged }: { c: Connector; busy: boolean; on
   const bridge = !interactive && !signIn && session?.googleBridge === true;
   const changed = () => onChanged([c.id]);
   const connected = c.state !== "disconnected" && c.state !== "optional";
-  const logout = (which: "google" | "ripor" | "chat") => <Disconnect {...LOGOUT[which]} run={() => api.logoutConnector(which)} onDone={() => onChanged(which === "google" ? ["google", "ripor", "chat"] : [which])} />;
+  /** Con más cuentas, el botón de abajo dice que es el de la principal; cada adicional tiene el suyo en la lista. */
+  const mainOnly = c.googleExtras ? { label: "Desconectar la principal" } : {};
+  const logout = (which: "google" | "ripor" | "chat") => <Disconnect {...LOGOUT[which]} {...mainOnly} run={() => api.logoutConnector(which)} onDone={() => onChanged(which === "google" ? ["google", "ripor", "chat"] : [which])} />;
   return (
-    <section className={`conn conn--${c.state} ${open ? "is-open" : ""}`} aria-busy={busy}>
+    <section className={`conn conn--${shown} ${open ? "is-open" : ""}`} aria-busy={busy}>
       <button type="button" className="conn__head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className="conn__icon">
           <Icon name={ICON[c.id]} size={20} />
@@ -769,9 +777,9 @@ function ConnectorCard({ c, busy, onChanged }: { c: Connector; busy: boolean; on
           <span className="conn__name">{c.name}</span>
           <span className="conn__desc">{(connected && c.account) || c.description}</span>
         </span>
-        <span className={`pill pill--${c.state}`}>
-          <StatusDot state={busy ? "busy" : c.state} />
-          {busy ? "Revisando…" : (c.label ?? STATE_TEXT[c.state])}
+        <span className={`pill pill--${shown}`}>
+          <StatusDot state={busy ? "busy" : shown} />
+          {busy ? "Revisando…" : (c.label ?? STATE_TEXT[shown])}
         </span>
         <Icon name="chevronDown" size={16} className="conn__chev" />
       </button>
@@ -856,6 +864,7 @@ function ConnectorCard({ c, busy, onChanged }: { c: Connector; busy: boolean; on
                 )
               )}
               {!interactive && !signIn && !bridge && <LocalOnly text={MSG.googleLocalOnly} />}
+              <GoogleAccounts c={c} busy={busy} onChanged={changed} />
               {(c.googleSession || c.googleAccount || c.googleBridge || c.calendarIcal) && (
                 <Reveal label="Elegir tus reuniones de trabajo" icon="calendar" hidden>
                   <MeetingsSection />
@@ -889,13 +898,13 @@ function ConnectorCard({ c, busy, onChanged }: { c: Connector; busy: boolean; on
                 Revisar
               </Button>
               {c.id === "google" && c.googleSession && logout("google")}
-              {c.id === "google" && c.googleAccount && <Disconnect {...LOGOUT.google} run={api.googleDisconnect} onDone={changed} />}
+              {c.id === "google" && c.googleAccount && <Disconnect {...LOGOUT.google} {...mainOnly} run={api.googleDisconnect} onDone={changed} />}
               {c.id === "google" && c.googleBridge && (
-                <Disconnect title="Desconectar Google" message="Linky deja de leer tu calendario, tus correos y tus hojas de cálculo, y borra lo que había leído. Para quitar también el permiso en Google, entra a myaccount.google.com/permissions." done="Google desconectado." run={() => api.bridgeDisconnect().then(google.reset)} onDone={changed} />
+                <Disconnect {...mainOnly} title="Desconectar Google" message="Linky deja de leer tu calendario, tus correos y tus hojas de cálculo, y borra lo que había leído. Para quitar también el permiso en Google, entra a myaccount.google.com/permissions." done="Google desconectado." run={() => api.bridgeDisconnect().then(google.reset)} onDone={changed} />
               )}
               {c.id === "google" && c.calendarIcal && (
                 <Disconnect
-                  label={c.googleSession || c.googleAccount || c.googleBridge ? "Desconectar dirección iCal" : "Desconectar"}
+                  label={c.googleSession || c.googleAccount || c.googleBridge ? "Desconectar dirección iCal" : (mainOnly.label ?? "Desconectar")}
                   title="Desconectar Calendar"
                   message="Linky borra tu dirección iCal y deja de leer tu Calendar con ella. Para invalidarla del todo, restablécela en Google Calendar."
                   done="Calendar desconectado."

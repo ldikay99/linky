@@ -98,14 +98,17 @@ export async function probeIcal(address: string, doFetch: typeof fetch = fetch):
   if (!/^\uFEFF?BEGIN:VCALENDAR/.test(head)) throw new IcalError(`Google Calendar no entregó el calendario (HTTP ${res.status}).`);
 }
 
-export async function saveIcalAddress(store: SecretStore, raw: string): Promise<IcalAddress> {
+/** Entrada del almacén: la dirección de la persona o, con `extra`, la de esa cuenta adicional. */
+const entryOf = (extra?: string) => (extra ? `${ICAL_SECRET.account}:${extra}` : ICAL_SECRET.account);
+
+export async function saveIcalAddress(store: SecretStore, raw: string, extra?: string): Promise<IcalAddress> {
   const address = parseIcalAddress(raw);
-  await store.set(ICAL_SECRET.service, ICAL_SECRET.account, address.url);
+  await store.set(ICAL_SECRET.service, entryOf(extra), address.url);
   return address;
 }
 
-export async function loadIcalAddress(store: SecretStore): Promise<IcalAddress | null> {
-  const stored = await store.get(ICAL_SECRET.service, ICAL_SECRET.account);
+export async function loadIcalAddress(store: SecretStore, extra?: string): Promise<IcalAddress | null> {
+  const stored = await store.get(ICAL_SECRET.service, entryOf(extra));
   if (!stored) return null;
   try {
     return parseIcalAddress(stored);
@@ -114,6 +117,6 @@ export async function loadIcalAddress(store: SecretStore): Promise<IcalAddress |
   }
 }
 
-export async function clearIcalAddress(store: SecretStore): Promise<void> {
-  await store.delete?.(ICAL_SECRET.service, ICAL_SECRET.account);
+export async function clearIcalAddress(store: SecretStore, extra?: string): Promise<void> {
+  await store.delete?.(ICAL_SECRET.service, entryOf(extra));
 }

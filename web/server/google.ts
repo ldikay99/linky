@@ -4,6 +4,7 @@
  * 1. `start`: crea el estado y el verificador de un solo uso de esta persona y devuelve la dirección de Google.
  * 2. Google devuelve a la persona a la página de Linky con un código. La interfaz lo entrega a `finish` con su sesión y
  *    su CSRF: ninguna visita desde fuera conecta nada, y un código de otra persona no coincide con su estado.
+ *    Con `extra`, el permiso es de una cuenta adicional de solo lectura: se guarda aparte y la principal no cambia.
  * 3. El CLI de la persona cambia el código por el permiso y lo guarda cifrado en su bóveda. Aquí no queda nada.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -26,14 +27,16 @@ const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(
 export function registerGoogleRoutes(app: FastifyInstance, deps: { config: Config; store: Store; workspaces: ReturnType<typeof createWorkspaces>; connectors: Connectors }) {
   const { config, store, workspaces, connectors } = deps;
   /** Un intento por persona: empezar otra vez reemplaza el anterior. */
-  const open = new Map<string, { state: string; verifier: string; at: number }>();
+  const open = new Map<string, { state: string; verifier: string; at: number; extra: boolean }>();
 
   app.post("/api/connectors/google/oauth/start", perMinute(10), async (req, reply) => {
     if (!config.google) return bad(reply, MSG.googleNotReady, 409);
+    const body = parse(Schemas.googleStart, req.body ?? {}, reply);
+    if (!body) return;
     const u = req.user!;
     for (const [id, p] of open) if (Date.now() - p.at > KEEP_MS) open.delete(id);
     const state = randomBytes(32).toString("base64url"), verifier = randomBytes(48).toString("base64url");
-    open.set(u.id, { state, verifier, at: Date.now() });
+    open.set(u.id, { state, verifier, at: Date.now(), extra: body.extra });
     const q = new URLSearchParams({
       client_id: config.google.id,
       redirect_uri: config.google.redirectUri,
@@ -44,7 +47,7 @@ export function registerGoogleRoutes(app: FastifyInstance, deps: { config: Confi
       code_challenge_method: "S256",
       access_type: "offline",
       prompt: "consent select_account",
-      ...(u.email ? { login_hint: u.email } : {}),
+      ...(u.email && !body.extra ? { login_hint: u.email } : {}),
       ...(config.google.domain ? { hd: config.google.domain } : {}),
     });
     return { url: `https://accounts.google.com/o/oauth2/v2/auth?${q}` };
@@ -58,11 +61,11 @@ export function registerGoogleRoutes(app: FastifyInstance, deps: { config: Confi
     const mine = open.get(u.id);
     open.delete(u.id); // un solo uso, también si falla
     if (!mine || Date.now() - mine.at > KEEP_MS || !same(mine.state, body.state)) return bad(reply, MSG.googleExpired, 409);
-    const r = await cli(workspaces.forUser(u), ["google", "connect"], { timeoutMs: 60_000, env: { [GOOGLE_CODE_INPUT_ENV]: JSON.stringify({ code: body.code, verifier: mine.verifier, redirectUri: config.google.redirectUri }) } });
+    const r = await cli(workspaces.forUser(u), ["google", "connect", ...(mine.extra ? ["--extra"] : [])], { timeoutMs: 60_000, env: { [GOOGLE_CODE_INPUT_ENV]: JSON.stringify({ code: body.code, verifier: mine.verifier, redirectUri: config.google.redirectUri }) } });
     connectors.invalidate(u, "google");
-    await store.audit(u.id, "connector.google.connect", r.ok ? "ok" : "error");
+    await store.audit(u.id, mine.extra ? "connector.google-extra.connect" : "connector.google.connect", r.ok ? "ok" : "error");
     if (!r.ok) return bad(reply, cliError(r.text), 422);
-    return { ok: true, account: String((r.json as { cuenta?: string } | null)?.cuenta ?? "") };
+    return { ok: true, account: String((r.json as { cuenta?: string } | null)?.cuenta ?? ""), ...(mine.extra ? { extra: true } : {}) };
   });
 
   app.post("/api/connectors/google/oauth/disconnect", perMinute(10), async (req, reply) => {

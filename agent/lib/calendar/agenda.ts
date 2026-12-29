@@ -4,6 +4,7 @@
  */
 import { googleError, isSignedOutUrl, waitReadyOrSignedOut } from "../browser/googleRead.js";
 import type { DayEvent } from "./ics.js";
+import { chipUid } from "./uid.js";
 
 type Ctx = import("playwright-core").BrowserContext;
 type Page = import("playwright-core").Page;
@@ -111,7 +112,8 @@ export function eventsFromChips(chips: EventChip[]): DayEvent[] {
     const key = c.id ?? `${e.start}|${e.title}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push(e);
+    const uid = c.id && chipUid(c.id);
+    out.push(uid ? { ...e, ref: { uid } } : e);
   }
   return out.sort((a, b) => (a.allDay === b.allDay ? a.start.localeCompare(b.start) : a.allDay ? -1 : 1));
 }

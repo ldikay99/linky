@@ -2,14 +2,16 @@
  * UN perfil de navegador para todo Linky (Google, Ripor, Google Chat, Azure web), fuera del repo.
  * La persona inicia sesión en Google una vez; Ripor ("Iniciar con Google") y Chat reutilizan esa sesión,
  * así que los re-logins pueden hacerse en headless sin abrir ventanas. Cookies cifradas por el SO (perfil Chrome).
+ * Una cuenta de Google adicional (solo lectura) tiene su propio perfil al lado: nunca comparte cookies con el principal.
  */
 import { access, mkdir, rename } from "node:fs/promises";
 import path from "node:path";
 import { linkyDataDir } from "../security/paths.js";
 import { errorLine } from "../security/redact.js";
+import { accountId } from "./paths.js";
 
-export function sharedBrowserProfileDir(dataDir?: string): string {
-  return path.join(linkyDataDir(dataDir), "browser-profiles", "linky");
+export function sharedBrowserProfileDir(dataDir?: string, account?: string): string {
+  return path.join(linkyDataDir(dataDir), "browser-profiles", account ? `google-${accountId(account)}` : "linky");
 }
 
 async function exists(p: string): Promise<boolean> {
@@ -73,8 +75,8 @@ export function trackForExit(c: { close(): Promise<unknown> }): () => void {
   return () => void openContexts.delete(c);
 }
 
-/** De qué carpeta de datos es cada navegador abierto (para anotar ahí lo que se ve en él). */
-export const contextDataDir = new WeakMap<object, { dataDir?: string }>();
+/** De qué carpeta de datos (y cuenta adicional, si no es la principal) es cada navegador abierto, para anotar ahí lo que se ve en él. */
+export const contextDataDir = new WeakMap<object, { dataDir?: string; account?: string }>();
 
 export function openBrowserCount(): number {
   return openContexts.size;
@@ -83,20 +85,21 @@ export function openBrowserCount(): number {
 /**
  * Turno del perfil dentro de este proceso: un perfil persistente solo admite un navegador a la vez, así que si
  * dos trabajos en paralelo (p. ej. renovar Ripor y leer Calendar) lo piden, el segundo espera a que se cierre
- * el primero en lugar de fallar. Quien abre debe cerrar (todos los usos lo hacen en `finally`).
+ * el primero en lugar de fallar. Quien abre debe cerrar (todos los usos lo hacen en `finally`). Cada perfil tiene su turno.
  */
-let profileTurn: Promise<void> = Promise.resolve();
-function waitProfileTurn(): Promise<() => void> {
+const profileTurns = new Map<string, Promise<void>>();
+function waitProfileTurn(dir: string): Promise<() => void> {
   let release!: () => void;
   const mine = new Promise<void>((r) => (release = r));
-  const before = profileTurn;
-  profileTurn = before.then(() => mine);
+  const before = profileTurns.get(dir) ?? Promise.resolve();
+  profileTurns.set(dir, before.then(() => mine));
   return before.then(() => release);
 }
 
 const isProfileBusy = (e: unknown) => /ProcessSingleton|already in use|SingletonLock/i.test(String((e as Error)?.message));
 
-export async function openSharedBrowser(opts: { headless: boolean; dataDir?: string; channel?: string; busyWaitMs?: number }) {
+/** `account`: el perfil de una cuenta adicional; sin él, el de siempre. */
+export async function openSharedBrowser(opts: { headless: boolean; dataDir?: string; channel?: string; busyWaitMs?: number; account?: string }) {
   if (browserForbidden()) throw new NoBrowserError();
   let pw: typeof import("playwright-core");
   try {
@@ -104,10 +107,10 @@ export async function openSharedBrowser(opts: { headless: boolean; dataDir?: str
   } catch {
     throw new Error("playwright-core no está instalado (dependencia opcional). Ejecuta `npm install`.");
   }
-  await migrateLegacyProfile(opts.dataDir);
-  const dir = sharedBrowserProfileDir(opts.dataDir);
+  if (!opts.account) await migrateLegacyProfile(opts.dataDir);
+  const dir = sharedBrowserProfileDir(opts.dataDir, opts.account);
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  const release = await waitProfileTurn();
+  const release = await waitProfileTurn(dir);
   // Otro proceso de Linky (otra IA, el MCP) puede estar usándolo: esperar un poco antes de rendirse.
   const deadline = Date.now() + (opts.busyWaitMs ?? 45_000);
   try {
@@ -115,7 +118,7 @@ export async function openSharedBrowser(opts: { headless: boolean; dataDir?: str
       try {
         const context = await launchShared(pw, dir, opts);
         context.on("close", release);
-        contextDataDir.set(context, { dataDir: opts.dataDir });
+        contextDataDir.set(context, { dataDir: opts.dataDir, account: opts.account });
         return context;
       } catch (e) {
         if (!isProfileBusy(e) || Date.now() > deadline) throw e;

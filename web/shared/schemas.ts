@@ -86,6 +86,9 @@ export const Schemas = {
   }),
 
   googleFinish: z.object({ code: z.string().min(10, { error: MSG.invalid }).max(2048, { error: MSG.invalid }), state: z.string().regex(/^[\w-]{43}$/, { error: MSG.invalid }) }),
+  /** `extra`: el permiso es de una cuenta adicional, no de la principal. */
+  googleStart: z.object({ extra: z.boolean().default(false) }),
+  googleExtra: z.object({ email }),
   connectorId: z.enum(["azure", "google", "ripor", "chat", "dev", "github"], { error: MSG.notFound }),
 
   /** Dirección de GitHub Enterprise; vacía: github.com. */

@@ -132,7 +132,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
     // Vuelve de Google: se termina de conectar antes de leer el estado, para mostrarlo ya conectado.
     void api
       .googleFinish(back.code, back.state)
-      .then((r) => toast("ok", `Google conectado como ${r.account}.`), (e) => toast("error", (e as Error).message))
+      .then((r) => toast("ok", r.extra ? `Cuenta de Google agregada: ${r.account}.` : `Google conectado como ${r.account}.`), (e) => toast("error", (e as Error).message))
       .finally(() => {
         void loadConnectors();
         setPanel({ id: "connectors" });

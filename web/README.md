@@ -60,7 +60,7 @@ credencial, que queda cifrada en su bóveda y no se vuelve a mostrar:
 | --- | --- |
 | Azure DevOps | Su PAT: la organización del área ya viene puesta (`LINKY_AZURE_ORG` o la principal del owner o de un admin) y se cambia si usa otra. |
 | Ripor | Nada: **Conectar Ripor** crea un botón de un solo uso que se pulsa en ripor.co. Alternativa: una petición copiada como cURL |
-| Google | Nada: **Conectar Google** por el [puente](../docs/PUENTE-DE-GOOGLE.md) (Calendar, Gmail y hojas de cálculo) o **Continuar con Google** si está [configurado](../docs/GUIA-DE-ADMINISTRACION.md#continuar-con-google), que tiene prioridad. Alternativa: la dirección secreta iCal (solo Calendar) |
+| Google | Nada: **Conectar Google** por el [puente](../docs/PUENTE-DE-GOOGLE.md) (Calendar, Gmail y hojas de cálculo) o **Continuar con Google** si está [configurado](../docs/GUIA-DE-ADMINISTRACION.md#continuar-con-google), que tiene prioridad. Alternativa: la dirección secreta iCal (solo Calendar). Otras cuentas, de solo lectura: **Agregar otra cuenta de Google** |
 | Google Chat | El enlace entrante (webhook) del espacio; el líder puede ponerlo para su equipo. Solo envía |
 
 Con la web publicada, los comandos corren con `LINKY_NO_BROWSER=1`: ninguno abre un navegador.
@@ -95,7 +95,7 @@ núcleo): solo un token que falta o no funciona detiene. Cada tarjeta de **Conec
 | --- | --- |
 | `GET` y `PUT /api/connectors/azure/profile` | Proyecto, etiqueta, ocupación, contexto y horario. `PUT` recibe solo lo que cambia |
 | `GET` y `POST /api/connectors/ripor/setup` | Proyecto de área, tarea y transporte |
-| `GET` y `POST /api/connectors/google/meetings` | Qué eventos son reuniones de trabajo |
+| `GET` y `POST /api/connectors/google/meetings` | Qué eventos son reuniones de trabajo, de todas sus cuentas de Google; `notice` dice cuál no se pudo leer |
 
 Lo que la persona pone a mano no se vuelve a cambiar. Quién es en Azure sale solo de su token (`azure.identity`): su nombre
 se edita, su identidad no.
@@ -107,6 +107,11 @@ escrituras de Ripor) espera a la tarea anterior hasta 5 minutos; después la nue
 **Continuar con Google.** OAuth con PKCE: el estado y el verificador son de un solo uso y de esa persona, Google la devuelve
 a la página principal con un código y la interfaz lo entrega con su sesión y su CSRF. El CLI lo cambia por el permiso y
 lo guarda en su bóveda.
+
+**Varias cuentas de Google.** La principal es la de Ripor, Google Chat, las hojas y todo lo que se escribe; `state` y `error` del conector son siempre los
+suyos. Las adicionales son de solo lectura y van en `googleExtras`, cada una con su estado (`client/src/features/connectors/GoogleAccounts.tsx`).
+Se conectan con `POST /api/connectors/google/extra/login` (la ventana, solo en el equipo de la persona), `…/extra/calendar` (dirección iCal) u
+`…/oauth/start` con `extra: true` (respeta `LINKY_GOOGLE_DOMAIN`), y se quitan una por una con `…/extra/disconnect`.
 
 ## Herramientas y aprobaciones
 

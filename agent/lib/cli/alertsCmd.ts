@@ -8,7 +8,7 @@ import { resolveLeaderTags } from "./reportCmd.js";
 import { checkSprintRules, type SprintFinding } from "../azure/sprintRules.js";
 import { findOrphanBrowsers } from "../browser/cleanup.js";
 import { browserForbidden, openSharedBrowser } from "../browser/shared.js";
-import { readCalendarDay, readCalendarDayNoBrowser } from "../calendar/export.js";
+import { readCalendarDay, readCalendarDayNoBrowser, type CalendarDay } from "../calendar/export.js";
 import { loadIcalAddress } from "../calendar/ical.js";
 import { loadMeetingRules } from "../calendar/meetings.js";
 import { hasGoogleSession } from "../chat/browser.js";
@@ -118,11 +118,16 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
     let google: boolean | undefined;
     let sinClasificar: number | undefined;
     let avisosAzure: Array<{ organization: string; expiresOn: string }> | undefined;
+    // Una cuenta adicional que no se leyó: se dice cuál, y lo contado es de las demás.
+    const count = (cal: CalendarDay) => {
+      sinClasificar = cal.events.filter((e) => e.reunion === null && !e.allDay).length;
+      for (const c of cal.cuentas ?? []) if (!c.ok) errores[`calendar ${c.cuenta}`] = `${c.cuenta}: ${c.motivo ?? "no se pudo leer"}`;
+    };
     // Sin navegador (el chat de la web, que debe responder rápido): Calendar solo por iCal, si está conectada.
     if (a.has("--no-browser") || browserForbidden()) {
       try {
         const cal = await readCalendarDayNoBrowser({ dateYmd: today, dataDir, rules: await loadMeetingRules(dataDir) });
-        if (cal) sinClasificar = cal.events.filter((e) => e.reunion === null && !e.allDay).length;
+        if (cal) count(cal);
       } catch (e) {
         errores.calendar = errorLine(e, 160);
       }
@@ -143,7 +148,7 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
       }
       if (google || ical) {
         const cal = await readCalendarDay({ dateYmd: today, dataDir, rules: await loadMeetingRules(dataDir) });
-        sinClasificar = cal.events.filter((e) => e.reunion === null && !e.allDay).length;
+        count(cal);
       }
       if (ical && !google) google = undefined;
       if (google) {

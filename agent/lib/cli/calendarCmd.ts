@@ -5,6 +5,8 @@
  */
 import { attachmentKind, downloadMeetingAttachments, type AttachmentKind } from "../calendar/download.js";
 import { calendarDayFromIcal, readCalendarDay } from "../calendar/export.js";
+import { loadGoogleExtras } from "../google/accounts.js";
+import { connectExtraIcal, disconnectExtra, EXTRA_READS } from "../google/extras.js";
 import { clearIcalAddress, fetchIcal, ICAL_INPUT_ENV, parseIcalAddress, saveIcalAddress } from "../calendar/ical.js";
 import { addMeetingRule, loadMeetingRules, normalizeTitle } from "../calendar/meetings.js";
 import { todayYmd } from "../planning/dates.js";
@@ -21,6 +23,12 @@ export async function runCalendarCommand(sub: string | undefined, a: Argv, dataD
     const fromEnv = process.env[ICAL_INPUT_ENV]?.trim();
     delete process.env[ICAL_INPUT_ENV];
     const raw = fromEnv || (await readHiddenPrompt("Dirección secreta en formato iCal de tu Google Calendar (no se mostrará): "));
+    if (a.has("--extra")) {
+      const store = await openSecretStore();
+      const { cuenta, eventosHoy } = await connectExtraIcal(store, raw, dataDir);
+      printJson({ ok: true, cuenta, adicional: true, lee: `${EXTRA_READS.ical}, solo lectura`, eventosHoy, backend: store.backend });
+      return;
+    }
     const address = parseIcalAddress(raw);
     // Se lee una vez antes de guardarla: una dirección restablecida o que no es un calendario no queda conectada.
     const day = calendarDayFromIcal(await fetchIcal(address.url), address, todayYmd());
@@ -31,6 +39,8 @@ export async function runCalendarCommand(sub: string | undefined, a: Argv, dataD
   }
 
   if (sub === "disconnect") {
+    // Con --account es siempre esa cuenta adicional; nunca borra la dirección de la principal.
+    if (a.has("--account")) return printJson(await disconnectExtra(await openSecretStore(), a.arg("--account"), dataDir));
     await clearIcalAddress(await openSecretStore());
     printJson({ ok: true, mensaje: "Dirección iCal borrada. Para invalidarla del todo, restablécela en la configuración de Google Calendar." });
     return;
@@ -53,21 +63,24 @@ export async function runCalendarCommand(sub: string | undefined, a: Argv, dataD
     const day = await readCalendarDay({ dateYmd: until, dataDir, rules, mode: modeOf(a), otherDays: Array.from({ length: weeks * 7 }, (_, i) => back(i + 1)) });
     if (weeks) {
       // Cada título una sola vez, primero los que más se repiten: se clasifican de una vez todas sus ocurrencias.
-      const byTitle = new Map<string, { titulo: string; veces: number; estado: string }>();
+      const byTitle = new Map<string, { titulo: string; veces: number; estado: string; cuentas?: string[] }>();
       for (const e of [day, ...(day.otros ?? [])].flatMap((d) => d.events)) {
         const key = normalizeTitle(e.title);
         const seen = byTitle.get(key);
-        if (seen) seen.veces++;
-        else if (key) byTitle.set(key, { titulo: e.title, veces: 1, estado: e.reunion === true ? "confirmada" : e.reunion === false ? "ignorada" : "sinConfirmar" });
+        if (seen) {
+          seen.veces++;
+          if (e.cuentas) seen.cuentas = [...new Set([...(seen.cuentas ?? []), ...e.cuentas])];
+        } else if (key) byTitle.set(key, { titulo: e.title, veces: 1, estado: e.reunion === true ? "confirmada" : e.reunion === false ? "ignorada" : "sinConfirmar", ...(e.cuentas ? { cuentas: e.cuentas } : {}) });
       }
-      printJson({ desde: day.otros?.length ? back(weeks * 7) : until, hasta: until, fuente: day.fuente, aviso: day.aviso, eventos: [...byTitle.values()].sort((x, y) => y.veces - x.veces || x.titulo.localeCompare(y.titulo)) });
+      printJson({ desde: day.otros?.length ? back(weeks * 7) : until, hasta: until, fuente: day.fuente, aviso: day.aviso, cuentas: day.cuentas, eventos: [...byTitle.values()].sort((x, y) => y.veces - x.veces || x.titulo.localeCompare(y.titulo)) });
       return;
     }
-    const view = (r: boolean | null) => day.events.filter((e) => e.reunion === r).map((e) => ({ hora: `${e.start}-${e.end}`, titulo: e.title, minutos: e.minutes, respuesta: e.myResponse }));
+    const view = (r: boolean | null) => day.events.filter((e) => e.reunion === r).map((e) => ({ hora: `${e.start}-${e.end}`, titulo: e.title, minutos: e.minutes, respuesta: e.myResponse, cuentas: e.cuentas }));
     printJson({
       fecha: day.dateYmd,
       fuente: day.fuente,
       aviso: day.aviso,
+      cuentas: day.cuentas,
       confirmadas: view(true),
       sinConfirmar: view(null),
       ignoradas: view(false).map((e) => e.titulo),
@@ -92,7 +105,9 @@ export async function runCalendarCommand(sub: string | undefined, a: Argv, dataD
 
   if (sub === "download") {
     const dateYmd = dateArg(a);
-    const day = await readCalendarDay({ dateYmd, dataDir, allCalendars: a.has("--all-calendars") });
+    // Los adjuntos viven en Drive: solo se bajan con la cuenta principal, que es la única que lo usa.
+    const day = await readCalendarDay({ dateYmd, dataDir, allCalendars: a.has("--all-calendars"), soloPrincipal: true });
+    const others = (await loadGoogleExtras(dataDir)).map((x) => x.email);
     const filter = a.arg("--event")?.toLowerCase();
     const kinds: AttachmentKind[] = ["image", "doc", "text"];
     if (a.has("--videos")) kinds.push("video");
@@ -111,6 +126,7 @@ export async function runCalendarCommand(sub: string | undefined, a: Argv, dataD
     printJson({
       dateYmd,
       aviso: day.aviso,
+      ...(others.length ? { sinRevisar: `Los adjuntos solo se bajan de la cuenta principal; de ${others.join(", ")}, ábrelos en Google.` } : {}),
       descargados: results.filter((r) => r.path),
       errores: results.filter((r) => r.error),
       omitidos: skipped.map((s) => ({ meeting: s.meeting, title: s.attachment.title, tipo: s.attachment.mime })),
@@ -130,5 +146,8 @@ export async function runCalendarCommand(sub: string | undefined, a: Argv, dataD
            baja adjuntos a ~/.linky/evidence/<fecha>/ (Docs → PDF; grabaciones solo con --videos)
   connect                             guarda la dirección secreta iCal (entrada oculta o ${ICAL_INPUT_ENV}):
                                       Calendar sin navegador cuando no hay sesión de Google
-  disconnect                          borra la dirección iCal guardada`, sub);
+  connect --extra                     lo mismo con otra cuenta de Google, además de la principal (solo lectura)
+  disconnect [--account <correo>]     borra la dirección iCal guardada, o desconecta esa cuenta adicional
+
+  Con cuentas adicionales (google --help), cada evento trae \`cuentas\`: la misma reunión en dos calendarios sale una vez.`, sub);
 }

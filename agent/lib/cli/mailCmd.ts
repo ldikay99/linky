@@ -1,5 +1,6 @@
 /** Correos del día como evidencia (solo lectura). */
-import { gmailDay, type MailBox } from "../mail/gmail.js";
+import { mailDay, mailWarnings } from "../mail/accounts.js";
+import type { MailBox } from "../mail/gmail.js";
 import { dateArg, type Argv } from "./args.js";
 import { printJson, printUsage } from "./output.js";
 
@@ -7,8 +8,8 @@ export async function runMailCommand(sub: string | undefined, a: Argv, dataDir?:
   if (sub === "day") {
     const dateYmd = dateArg(a);
     const box: MailBox = a.has("--all") ? "all" : a.has("--received") ? "received" : "sent";
-    const items = await gmailDay({ dateYmd, box, dataDir });
-    printJson({ dateYmd, bandeja: box, total: items.length, correos: items });
+    const { items, fallas } = await mailDay({ dateYmd, box, dataDir });
+    printJson({ dateYmd, bandeja: box, total: items.length, correos: items, ...(fallas.length ? { avisos: mailWarnings(fallas) } : {}) });
     return;
   }
   printUsage(`linky mail <day>

@@ -8,6 +8,7 @@
  * Sin navegador o sin sesión de Google, la dirección secreta iCal de la persona si la conectó (ical.ts).
  * Con la cuenta conectada por «Continuar con Google» se usa su API y, sin ella, lo que trajo el Puente de Linky: nada de lo
  * anterior hace falta.
+ * Con cuentas adicionales (solo lectura), el día trae las reuniones de todas: cada una se lee aparte y a la vez (merge.ts).
  */
 import { openSharedBrowser } from "../browser/shared.js";
 import {
@@ -27,11 +28,14 @@ import { classifyEvent, type MeetingRules } from "./meetings.js";
 import { openDayView, readDayViewEvents } from "./agenda.js";
 import { holidayName } from "../ripor/holidays.js";
 import { workTimeZone } from "../planning/schedule.js";
-import { googleCalendarDays, googleLink, type GoogleLink } from "../google/api.js";
+import { googleCalendarDays, googleLink, extraLink, type GoogleLink } from "../google/api.js";
+import { extraFailure, loadGoogleExtras, type ExtraFailure, type GoogleExtra } from "../google/accounts.js";
+import { lastGoogleSession } from "../browser/googleState.js";
 import { bridgeCalendarDay, bridgeNotice, loadBridge } from "../google/bridge.js";
 import { openSecretStore, type SecretStore } from "../security/secretStore.js";
 import { fetchIcal, loadIcalAddress, type IcalAddress } from "./ical.js";
 import { cachedCalendarDay, calendarCacheKey, rememberCalendarDay } from "./dayCache.js";
+import { mergeCalendarDays, publicDay, type ExtraDay } from "./merge.js";
 
 const EXPORT_URL = "https://calendar.google.com/calendar/exporticalzip";
 
@@ -113,8 +117,10 @@ function exportWithRetries(context: Ctx, budgetMs: number, deps: BrowserDeps, re
   );
 }
 
-/** Calendario principal = el que se llama como la cuenta (correo), no grupos/festivos/importados. */
-export function primaryCalendar(files: CalendarFile[]): CalendarFile | undefined {
+/** Calendario principal = el que se llama como la cuenta (correo), no grupos/festivos/importados. `account`: la cuenta, si se sabe. */
+export function primaryCalendar(files: CalendarFile[], account?: string): CalendarFile | undefined {
+  const own = account && files.find((f) => f.name.toLowerCase() === account);
+  if (own) return own;
   return files.find((f) => /^[^#\s]+@[^#\s]+\.[a-z]{2,}$/i.test(f.name) && !/calendar\.google\.com$/i.test(f.name));
 }
 
@@ -127,7 +133,7 @@ export type CalendarDay = {
   timeZone: string;
   account?: string;
   /** reunion: true = confirmada, false = ignorada, null = sin confirmar (preguntar a la persona). */
-  events: Array<DayEvent & { calendar: string; reunion: boolean | null }>;
+  events: Array<DayEvent & { calendar: string; reunion: boolean | null; /** Con cuentas adicionales: de cuáles viene (la misma reunión en dos sale una vez). */ cuentas?: string[] }>;
   holidays: string[];
   calendars: string[];
   /** De dónde salió: exportación completa, dirección iCal o vista del día (sin adjuntos, Meet ni enlaces). */
@@ -136,15 +142,17 @@ export type CalendarDay = {
   aviso?: string;
   /** Los demás días pedidos (`otherDays`): salen de la misma lectura; la vista del día no los trae. */
   otros?: CalendarDay[];
+  /** Solo con cuentas adicionales: cada cuenta y si se pudo leer. Con `ok: false`, sus reuniones faltan. */
+  cuentas?: Array<{ cuenta: string; principal?: true; ok: boolean; motivo?: string }>;
 };
 
 export function calendarDay(
   files: CalendarFile[],
   dateYmd: string,
-  opts?: { timeZone?: string; allCalendars?: boolean; rules?: MeetingRules },
+  opts?: { timeZone?: string; allCalendars?: boolean; rules?: MeetingRules; account?: string },
 ): CalendarDay {
   const tz = opts?.timeZone ?? workTimeZone();
-  const primary = primaryCalendar(files);
+  const primary = primaryCalendar(files, opts?.account);
   const account = primary?.name;
   const holidays: string[] = [];
   const events: CalendarDay["events"] = [];
@@ -182,6 +190,8 @@ export type CalendarDeps = BrowserDeps & {
   google?: () => Promise<GoogleLink | null>;
   /** Almacén con la clave del día guardado unos minutos (sin dependencias simuladas, el de la persona). */
   dayCache?: SecretStore;
+  /** Cuentas adicionales (por defecto, las registradas; con otras dependencias simuladas, ninguna). */
+  extras?: () => Promise<GoogleExtra[]>;
 };
 
 type ReadInput = {
@@ -193,38 +203,84 @@ type ReadInput = {
   mode?: "auto" | "vista";
   /** Más días de la misma lectura (para clasificar reuniones de varias semanas). */
   otherDays?: string[];
+  /** Sin las cuentas adicionales (lo que solo se hace con la principal, como bajar adjuntos de Drive). */
+  soloPrincipal?: boolean;
   deps?: CalendarDeps;
 };
 
+const extrasOf = async (input: ReadInput): Promise<GoogleExtra[]> =>
+  input.soloPrincipal ? [] : input.deps ? ((await input.deps.extras?.()) ?? []) : loadGoogleExtras(input.dataDir);
+
 /**
- * El día de Calendar con la mejor fuente disponible: exportación (con reintentos) y, si no llega, la vista del día.
+ * El día de Calendar con las reuniones de la cuenta principal y las de las adicionales. Si falla la principal, falla igual que con una
+ * sola cuenta (`GoogleReadError`); si falla una adicional, el día lo dice en `cuentas` y `aviso`, y sigue con las demás.
+ */
+export const readCalendarDay = (input: ReadInput): Promise<CalendarDay> => withExtras(input, readMainDay(input)) as Promise<CalendarDay>;
+
+/** Lee las adicionales a la vez que la principal (cada una con su perfil) y las une. Sin ninguna, el día sale como siempre. */
+async function withExtras(input: ReadInput, reading: Promise<CalendarDay | null>, reads: (x: GoogleExtra) => boolean = () => true): Promise<CalendarDay | null> {
+  const failed: ExtraFailure[] = [];
+  const extras = extrasOf(input).then((all) =>
+    Promise.all(all.filter(reads).map((x): Promise<ExtraDay | null> => readExtraDay(input, x).then((day) => ({ cuenta: x.email, day }), (e: unknown) => (failed.push(extraFailure(x, e)), null)))),
+  );
+  const [main, others] = await Promise.allSettled([reading, extras]);
+  if (main.status === "rejected") throw main.reason;
+  if (others.status === "rejected") throw others.reason;
+  if (!main.value) return null;
+  if (!others.value.length) return publicDay(main.value);
+  const known = main.value.account ?? (await lastGoogleSession(input.dataDir))?.cuenta;
+  return publicDay(mergeCalendarDays(main.value, others.value.filter((x) => x !== null), failed, known));
+}
+
+/** Una cuenta adicional, por la forma en que se conectó. Nunca usa la sesión, el permiso ni la dirección de la principal. */
+async function readExtraDay(input: ReadInput, x: GoogleExtra): Promise<CalendarDay> {
+  let day: CalendarDay;
+  if (x.via === "google") day = await daysByLink(await extraLink(x.email, "Calendar"), input);
+  else if (x.via === "ical") {
+    const address = await loadIcalAddress(await openSecretStore(), x.email);
+    if (!address) throw googleError("sesion", "Calendar");
+    day = icalDays(await fetchIcal(address.url, { fetch: input.deps?.fetch }), address, input);
+  } else day = await readWithCache(input, x.email);
+  // Su perfil quedó con otra cuenta: esas reuniones no son de quien dicen ser.
+  if (day.account && day.account.toLowerCase() !== x.email) throw new Error(`su sesión es ahora de ${day.account}: conéctala de nuevo`);
+  return day;
+}
+
+/**
+ * La cuenta principal con la mejor fuente disponible: exportación (con reintentos) y, si no llega, la vista del día.
  * `mode: "vista"` salta la exportación. Sin navegador o sin sesión de Google, la dirección iCal si está conectada.
  * Lanza `GoogleReadError` con un aviso corto si ninguna fuente sirve.
  */
-export async function readCalendarDay(input: ReadInput): Promise<CalendarDay> {
-  const deps = input.deps ?? {};
+async function readMainDay(input: ReadInput): Promise<CalendarDay> {
   const api = await readByApi(input).catch((e) => readIcalInstead(e, input));
   if (api) return api;
+  return readWithCache(input).catch((e) => {
+    if (e instanceof CannotOpen || (e instanceof GoogleReadError && e.kind === "sesion")) return readIcalInstead(e instanceof CannotOpen ? e.cause : e, input);
+    throw e;
+  });
+}
+
+/** El navegador no abrió (distinto de una lectura que falló): la principal pasa a la dirección iCal. */
+class CannotOpen extends Error {}
+
+/** Con el navegador, en el perfil principal o en el de esa cuenta adicional. */
+async function readWithCache(input: ReadInput, account?: string): Promise<CalendarDay> {
+  const deps = input.deps ?? {};
   // Lo leído con el navegador hace unos minutos sirve igual (dayCache.ts); con dependencias simuladas, solo si traen su almacén.
   const cache = input.deps ? (deps.dayCache ?? null) : await openSecretStore().catch(() => null);
-  const key = calendarCacheKey(input);
+  const key = calendarCacheKey({ ...input, account });
   const now = deps.now ?? Date.now;
   const saved = cache ? await cachedCalendarDay(cache, input.dataDir, key, input.rules, now()) : null;
   if (saved) return saved;
   let context: Ctx;
   try {
-    context = await (deps.openBrowser ?? openSharedBrowser)({ headless: true, dataDir: input.dataDir });
+    context = await (deps.openBrowser ?? openSharedBrowser)({ headless: true, dataDir: input.dataDir, ...(account ? { account } : {}) });
   } catch (e) {
-    return readIcalInstead(e, input);
+    throw account ? e : new CannotOpen("", { cause: e });
   }
-  try {
-    const day = await readWithBrowser(context, input);
-    if (cache) await rememberCalendarDay(cache, input.dataDir, key, day, now());
-    return day;
-  } catch (e) {
-    if (e instanceof GoogleReadError && e.kind === "sesion") return readIcalInstead(e, input);
-    throw e;
-  }
+  const day = await readWithBrowser(context, input, account);
+  if (cache) await rememberCalendarDay(cache, input.dataDir, key, day, now());
+  return day;
 }
 
 function icalDays(ics: string, address: IcalAddress, input: ReadInput): CalendarDay {
@@ -232,28 +288,32 @@ function icalDays(ics: string, address: IcalAddress, input: ReadInput): Calendar
   return withOthers(read(input.dateYmd), input, read);
 }
 
+function apiDay(input: ReadInput, d: string, account: string, events: DayEvent[], fuente: "google" | "puente"): CalendarDay {
+  const holiday = holidayName(d);
+  return { dateYmd: d, timeZone: input.timeZone ?? workTimeZone(), account, events: events.map((e) => ({ ...e, calendar: account, reunion: input.rules ? classifyEvent(e.title, input.rules) : null })), holidays: holiday ? [holiday] : [], calendars: [account], fuente };
+}
+
+async function daysByLink(link: GoogleLink, input: ReadInput): Promise<CalendarDay> {
+  const days = await googleCalendarDays(link, [input.dateYmd, ...(input.otherDays ?? [])], input.timeZone ?? workTimeZone());
+  const read = (d: string) => apiDay(input, d, link.account.email, days.get(d) ?? [], "google");
+  return withOthers(read(input.dateYmd), input, read);
+}
+
 /** El día con la API de Google o con lo que trajo el puente; null si la persona no conectó su cuenta así. */
 async function readByApi(input: ReadInput): Promise<CalendarDay | null> {
   const link = await (input.deps ? (input.deps.google?.() ?? null) : googleLink());
-  const timeZone = input.timeZone ?? workTimeZone();
-  const view = (d: string, account: string, events: DayEvent[], fuente: "google" | "puente"): CalendarDay => {
-    const holiday = holidayName(d);
-    return { dateYmd: d, timeZone, account, events: events.map((e) => ({ ...e, calendar: account, reunion: input.rules ? classifyEvent(e.title, input.rules) : null })), holidays: holiday ? [holiday] : [], calendars: [account], fuente };
-  };
-  if (link) {
-    const days = await googleCalendarDays(link, [input.dateYmd, ...(input.otherDays ?? [])], timeZone);
-    const read = (d: string) => view(d, link.account.email, days.get(d) ?? [], "google");
-    return withOthers(read(input.dateYmd), input, read);
-  }
+  if (link) return daysByLink(link, input);
   const bridge = input.deps ? null : await loadBridge();
   if (!bridge) return null;
-  const read = (d: string) => view(d, bridge.cuenta, bridgeCalendarDay(bridge, d, timeZone), "puente");
+  const read = (d: string) => apiDay(input, d, bridge.cuenta, bridgeCalendarDay(bridge, d, input.timeZone ?? workTimeZone()), "puente");
   const aviso = bridgeNotice(bridge);
   return { ...read(input.dateYmd), ...(aviso ? { aviso } : {}), ...(input.otherDays?.length ? { otros: input.otherDays.filter((d) => bridge.calendario[d]).map(read) } : {}) };
 }
 
-/** El día sin abrir el navegador (API de Google o dirección iCal); null si la persona no conectó ninguna. */
-export async function readCalendarDayNoBrowser(input: ReadInput): Promise<CalendarDay | null> {
+/** El día sin abrir el navegador (API de Google o dirección iCal), con las adicionales que tampoco lo necesitan; null si la persona no conectó ninguna. */
+export const readCalendarDayNoBrowser = (input: ReadInput): Promise<CalendarDay | null> => withExtras(input, readMainDayNoBrowser(input), (x) => x.via !== "navegador");
+
+async function readMainDayNoBrowser(input: ReadInput): Promise<CalendarDay | null> {
   const api = await readByApi(input).catch((e) => readIcalInstead(e, input));
   if (api) return api;
   const load = input.deps?.icalAddress ?? (async () => loadIcalAddress(await openSecretStore()));
@@ -271,7 +331,7 @@ async function readIcalInstead(browserError: unknown, input: ReadInput): Promise
   return icalDays(ics, address, input);
 }
 
-async function readWithBrowser(context: Ctx, input: ReadInput): Promise<CalendarDay> {
+async function readWithBrowser(context: Ctx, input: ReadInput, account?: string): Promise<CalendarDay> {
   const deps = input.deps ?? {};
   const now = deps.now ?? Date.now;
   const start = now();
@@ -285,7 +345,7 @@ async function readWithBrowser(context: Ctx, input: ReadInput): Promise<Calendar
     if (input.mode !== "vista") {
       try {
         const files = await exportWithRetries(context, remaining() - CALENDAR_TIMEOUTS.dayViewMs, deps, ensureView);
-        const opts = { timeZone: input.timeZone, allCalendars: input.allCalendars, rules: input.rules };
+        const opts = { timeZone: input.timeZone, allCalendars: input.allCalendars, rules: input.rules, account };
         return withOthers(calendarDay(files, input.dateYmd, opts), input, (d) => calendarDay(files, d, opts));
       } catch (e) {
         exportError = asGoogleError(e, "Calendar", "exportación");

@@ -6,6 +6,8 @@
 import type { SecretStore } from "../security/secretStore.js";
 
 export const GOOGLE_SECRET = { service: "linky-google-oauth", account: "token" } as const;
+/** Entrada del almacén: la de la cuenta principal o, con `extra`, la de esa cuenta adicional. */
+const entryOf = (extra?: string) => (extra ? `${GOOGLE_SECRET.account}:${extra}` : GOOGLE_SECRET.account);
 /** Código de un solo uso que deja Google al aceptar (JSON), para `google connect`; se borra del entorno al leerlo. */
 export const GOOGLE_CODE_INPUT_ENV = "LINKY_GOOGLE_CODE_INPUT";
 export const GOOGLE_SCOPES = ["openid", "email", "https://www.googleapis.com/auth/calendar.events.readonly", "https://www.googleapis.com/auth/gmail.readonly"];
@@ -75,10 +77,10 @@ export async function connectGoogle(
   return { refreshToken: r.refresh_token, email, savedAt: new Date().toISOString() };
 }
 
-export const saveGoogleAccount = (store: SecretStore, a: GoogleAccount) => store.set(GOOGLE_SECRET.service, GOOGLE_SECRET.account, JSON.stringify(a));
+export const saveGoogleAccount = (store: SecretStore, a: GoogleAccount, extra?: string) => store.set(GOOGLE_SECRET.service, entryOf(extra), JSON.stringify(a));
 
-export async function loadGoogleAccount(store: SecretStore): Promise<GoogleAccount | null> {
-  const raw = await store.get(GOOGLE_SECRET.service, GOOGLE_SECRET.account);
+export async function loadGoogleAccount(store: SecretStore, extra?: string): Promise<GoogleAccount | null> {
+  const raw = await store.get(GOOGLE_SECRET.service, entryOf(extra));
   if (!raw) return null;
   try {
     const a = JSON.parse(raw) as GoogleAccount;
@@ -88,13 +90,16 @@ export async function loadGoogleAccount(store: SecretStore): Promise<GoogleAccou
   }
 }
 
+/** Lo borra de aquí sin quitar el permiso en Google. */
+export const deleteGoogleAccount = async (store: SecretStore, extra?: string) => store.delete?.(GOOGLE_SECRET.service, entryOf(extra));
+
 /** Quita el permiso en Google y lo borra de aquí. Si Google no responde, igual se borra: Linky ya no puede usarlo. */
-export async function disconnectGoogle(store: SecretStore, doFetch: typeof fetch = fetch): Promise<{ revoked: boolean }> {
-  const a = await loadGoogleAccount(store);
+export async function disconnectGoogle(store: SecretStore, doFetch: typeof fetch = fetch, extra?: string): Promise<{ revoked: boolean }> {
+  const a = await loadGoogleAccount(store, extra);
   const revoked = a
     ? await doFetch(REVOKE_URL, { method: "POST", body: new URLSearchParams({ token: a.refreshToken }), redirect: "error", signal: AbortSignal.timeout(10_000) }).then((r) => r.ok, () => false)
     : true;
-  await store.delete?.(GOOGLE_SECRET.service, GOOGLE_SECRET.account);
+  await deleteGoogleAccount(store, extra);
   return { revoked };
 }
 

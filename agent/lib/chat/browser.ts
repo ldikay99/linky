@@ -21,7 +21,7 @@ export async function hasGoogleSession(context: import("playwright-core").Browse
   const cookies = await context.cookies("https://accounts.google.com");
   const ok = cookies.some((c) => c.name === "SID" || c.name === "__Secure-1PSID");
   const owner = contextDataDir.get(context);
-  if (owner) await rememberGoogleSession(ok, owner.dataDir);
+  if (owner) await rememberGoogleSession(ok, owner.dataDir, undefined, owner.account);
   return ok;
 }
 

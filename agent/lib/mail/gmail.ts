@@ -17,7 +17,8 @@ import {
 } from "../browser/googleRead.js";
 import { hasGoogleSession } from "../chat/browser.js";
 import { zonedToUtc } from "../calendar/ics.js";
-import { googleLink, googleMailDay, googleMailSearch } from "../google/api.js";
+import type { GoogleExtra } from "../google/accounts.js";
+import { extraLink, googleLink, googleMailDay, googleMailSearch } from "../google/api.js";
 import { bridgeMailDay, loadBridge } from "../google/bridge.js";
 import { workTimeZone } from "../planning/schedule.js";
 
@@ -162,8 +163,8 @@ async function requireSession(context: Ctx): Promise<void> {
 }
 
 /** Abre el navegador, ejecuta `work` con reintentos acotados y cierra siempre. */
-async function withGmail<T>(dataDir: string | undefined, deps: BrowserDeps, work: (page: Page, attempt: number, remainingMs: number) => Promise<T>): Promise<T> {
-  const context = await (deps.openBrowser ?? openSharedBrowser)({ headless: true, dataDir });
+async function withGmail<T>(dataDir: string | undefined, deps: BrowserDeps, work: (page: Page, attempt: number, remainingMs: number) => Promise<T>, account?: string): Promise<T> {
+  const context = await (deps.openBrowser ?? openSharedBrowser)({ headless: true, dataDir, ...(account ? { account } : {}) });
   try {
     await requireSession(context);
     const page = context.pages()[0] ?? (await context.newPage());
@@ -188,18 +189,22 @@ async function withGmail<T>(dataDir: string | undefined, deps: BrowserDeps, work
   }
 }
 
-export async function gmailDay(input: { dateYmd: string; box?: MailBox; timeZone?: string; dataDir?: string; deps?: BrowserDeps }): Promise<MailItem[]> {
+/** El permiso con que se lee: el de esa cuenta adicional o el de la principal; null: con el navegador. */
+const linkFor = async (extra: GoogleExtra | undefined, deps: BrowserDeps | undefined) => (extra ? (extra.via === "google" ? extraLink(extra.email, "Gmail") : null) : deps ? null : googleLink());
+
+/** Los correos del día de la cuenta principal o, con `extra`, solo los de esa cuenta adicional (todas juntas: mail/accounts.ts). */
+export async function gmailDay(input: { dateYmd: string; box?: MailBox; timeZone?: string; dataDir?: string; deps?: BrowserDeps; extra?: GoogleExtra }): Promise<MailItem[]> {
   const tz = input.timeZone ?? workTimeZone();
   const query = gmailDayQuery(input.dateYmd, input.box ?? "sent", tz);
-  const link = input.deps ? null : await googleLink();
+  const link = await linkFor(input.extra, input.deps);
   if (link) return googleMailDay(link, query, (input.box ?? "sent") === "sent", tz);
-  const bridge = input.deps ? null : await loadBridge();
+  const bridge = input.deps || input.extra ? null : await loadBridge();
   if (bridge) return bridgeMailDay(bridge, input.dateYmd, input.box ?? "sent", tz);
   return withGmail(input.dataDir, input.deps ?? {}, async (page, attempt, remaining) => {
     const until = Date.now() + remaining;
     await openGmailSearch(page, query, Math.min(GMAIL_TIMEOUTS.loadAttemptMs[attempt - 1], remaining), until);
     return readDayRows(page, input.dateYmd, Math.min(GMAIL_TIMEOUTS.resultsMs, until - Date.now()));
-  });
+  }, input.extra?.email);
 }
 
 /**
@@ -211,8 +216,9 @@ export async function gmailSearchMessages(input: {
   max?: number;
   dataDir?: string;
   deps?: BrowserDeps;
+  extra?: GoogleExtra;
 }): Promise<Array<{ subject: string; received?: string; body: string }>> {
-  const link = input.deps ? null : await googleLink();
+  const link = await linkFor(input.extra, input.deps);
   if (link) return googleMailSearch(link, input.query, input.max ?? 10, workTimeZone());
   return withGmail(input.dataDir, input.deps ?? {}, async (page, attempt, remaining) => {
     await openGmailSearch(page, input.query, Math.min(GMAIL_TIMEOUTS.loadAttemptMs[attempt - 1], remaining), Date.now() + remaining);
@@ -237,5 +243,5 @@ export async function gmailSearchMessages(input: {
       await rows.first().waitFor({ timeout: 15_000 }).catch(() => undefined);
     }
     return out;
-  });
+  }, input.extra?.email);
 }

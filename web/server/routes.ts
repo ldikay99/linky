@@ -664,6 +664,36 @@ export function registerRoutes(
     return { ok: true };
   });
 
+  // Otra cuenta de Google, solo lectura: en su ventana (solo en el equipo de la persona) o por la dirección iCal de su calendario. «Continuar
+  // con Google» para otra cuenta va por las rutas de google.ts. Ninguna de estas toca la cuenta principal.
+  app.post("/api/connectors/google/extra/login", perMinute(10), async (req, reply) => {
+    const body = parse(Schemas.googleExtra, req.body, reply);
+    if (!body) return;
+    if (!windowLogin(user(req))) return bad(reply, MSG.noInteractiveLogin, 409);
+    const r = await connectors.loginExtra(user(req), ws(req), body.email);
+    await store.audit(user(req).id, "connector.google-extra.connect", r.ok ? "ok" : "error");
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true };
+  });
+
+  app.post("/api/connectors/google/extra/calendar", perMinute(10), async (req, reply) => {
+    const body = parse(Schemas.calendarIcal, req.body, reply);
+    if (!body) return;
+    const r = await connectors.connectExtraCalendar(user(req), ws(req), body.address);
+    await store.audit(user(req).id, "connector.google-extra.connect", r.ok ? "ok" : "error");
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true, account: String((r.json as { cuenta?: string } | null)?.cuenta ?? "") };
+  });
+
+  app.post("/api/connectors/google/extra/disconnect", perMinute(10), async (req, reply) => {
+    const body = parse(Schemas.googleExtra, req.body, reply);
+    if (!body) return;
+    const r = await connectors.disconnectExtra(user(req), ws(req), body.email);
+    await store.audit(user(req).id, "connector.google-extra.disconnect", r.ok ? "ok" : "error");
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true };
+  });
+
   app.post<{ Params: { which: string; action: string } }>("/api/connectors/:which/:action", perMinute(10), async (req, reply) => {
     const which = parse(Schemas.loginTarget, req.params.which, reply);
     if (!which) return;

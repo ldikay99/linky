@@ -3,6 +3,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { googleError } from "../agent/lib/browser/googleRead.js";
+import { saveGoogleExtra } from "../agent/lib/google/accounts.js";
+import { tempDir } from "./support/tempDir.js";
 
 const ORG = "https://dev.azure.com/demo";
 
@@ -37,13 +39,18 @@ function argv(flags: string[], args: Record<string, string> = { "--date": "2026-
 }
 
 let out: string[] = [];
-beforeEach(() => {
+beforeEach(async () => {
   out = [];
+  vi.stubEnv("LINKY_DATA_DIR", await tempDir()); // sin cuentas adicionales ni nada de este equipo
+  vi.stubEnv("LINKY_SECRET_BACKEND", "session");
   calendarMock.mockReset();
   gmailMock.mockReset();
   vi.spyOn(console, "log").mockImplementation((s: unknown) => void out.push(String(s)));
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 const result = () => JSON.parse(out.join("\n"));
 
@@ -86,6 +93,32 @@ describe("day parcial", () => {
     expect(j.errores.correos).toMatch(/^Gmail: Google no respondió a tiempo/);
     expect(j.siguientesPasos.some((p: string) => /exportación de Calendar no llegó/.test(p))).toBe(true);
     expect(j.siguientesPasos.some((p: string) => /google login/.test(p))).toBe(false);
+  });
+
+  it("una cuenta de Google adicional vencida: lo demás sale, cada cosa con su cuenta, y se dice cuál faltó", async () => {
+    await saveGoogleExtra("otra@example.com", "navegador");
+    const evento = { title: "Revisión", start: "10:00", end: "11:00", allDay: false, minutes: 60, recurring: false, attachments: [], links: [], attendees: 0, calendar: "a", reunion: null, cuentas: ["persona@example.com"] };
+    calendarMock.mockResolvedValue({
+      dateYmd: "2026-11-23",
+      timeZone: "America/Bogota",
+      events: [evento],
+      holidays: [],
+      calendars: [],
+      fuente: "exportacion",
+      cuentas: [{ cuenta: "persona@example.com", principal: true, ok: true }, { cuenta: "otra@example.com", ok: false, motivo: "su sesión de Google venció" }],
+    });
+    gmailMock.mockImplementation(async (i: { extra?: unknown }) => {
+      if (i.extra) throw googleError("sesion", "Gmail");
+      return [{ time: "09:00", subject: "Avance", people: [], url: "https://mail.google.com/mail/u/0/#all/t1" }];
+    });
+    await runDay(argv(["--mail"]));
+    const j = result();
+    expect(j.reuniones.map((r: { titulo: string; cuentas: string[] }) => [r.titulo, r.cuentas])).toEqual([["Revisión", ["persona@example.com"]]]);
+    expect(j.correosEnviados.map((m: { asunto: string }) => m.asunto)).toEqual(["Avance"]);
+    expect(j.fuentes).toMatchObject({ azure: "ok", ripor: "ok", calendar: "parcial", correos: "parcial" });
+    expect(j.errores["calendar otra@example.com"]).toBe("otra@example.com: su sesión de Google venció");
+    expect(j.errores["correos otra@example.com"]).toMatch(/^otra@example\.com: su sesión de Google venció/);
+    expect(j.siguientesPasos.some((p: string) => /Día parcial: falta calendar, correos/.test(p))).toBe(true);
   });
 
   it("todo cargó: sin día parcial", async () => {

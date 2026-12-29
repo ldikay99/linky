@@ -59,8 +59,14 @@ defecto).
   iCal que conectó la persona (`calendar connect`; en la web, **Conectores → Google**): un GET por HTTPS a
   `calendar.google.com`, sin redirecciones, con tiempo y tamaño máximos; trae su calendario principal y los festivos
   salen del calendario de Colombia.
+- **Varias cuentas:** además de la principal, la persona puede conectar otras, de solo lectura: con su propia ventana y perfil
+  (`google login --account <correo>`), con «Continuar con Google» o solo el calendario por su dirección iCal (`calendar connect --extra`). Cada
+  lectura une las de todas y dice de qué cuenta viene cada reunión (`cuentas`). La misma reunión en dos calendarios sale una vez:
+  se reconoce por el identificador del evento y su hora de inicio; si la vista del día no trae el identificador, por título, inicio y fin. Si
+  una adicional no se pudo leer, el día sale con las demás y dice cuál faltó; si falla la principal, falla como siempre. Los festivos
+  salen de la principal, y los adjuntos de Drive solo se bajan con ella. El puente trae únicamente la cuenta con la que la persona entra a Linky.
 - **Credencial:** el permiso de la cuenta, en el servicio `linky-google-oauth`; la dirección iCal, en
-  `linky-google-calendar`.
+  `linky-google-calendar`. Los de una cuenta adicional van en el mismo servicio con su correo al final (`token:<correo>`, `ical:<correo>`).
 - **Lee:** de los eventos del día, título, horario, recurrencia, respuesta de la persona, organizador, número de
   asistentes, enlace de Meet, adjuntos de Drive y enlaces de la descripción; festivos si la persona tiene ese
   calendario.
@@ -71,7 +77,8 @@ defecto).
 
 ## Gmail
 
-- **Conexión:** Gmail web con la misma sesión de Google, sin ventana. Solo lectura.
+- **Conexión:** Gmail web con la misma sesión de Google, sin ventana. Solo lectura. De las cuentas adicionales también, salvo las conectadas
+  solo con su dirección iCal; cada correo dice de cuál es (`cuenta`).
 - **Lee:** correos del día (enviados por defecto; recibidos o todos si se pide): hora, asunto, personas, fragmento y
   enlace al hilo. De los correos de Azure sobre el PAT lee el cuerpo para sacar la fecha de vencimiento.
 - **Con el puente:** asunto, remitente o destinatarios, hora e id; nunca el cuerpo, el fragmento ni los adjuntos.

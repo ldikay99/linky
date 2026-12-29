@@ -119,6 +119,10 @@ hay ventana; en **Conectores**:
   las casillas marcadas. Linky lee tu calendario, de tus correos solo el asunto, las personas y la hora, y las hojas de cálculo
   que vincules. Según cómo entres a Linky, se actualiza siempre o mientras la tienes abierta: la tarjeta lo dice. Si solo quieres el calendario: *Configuración → tu calendario → Dirección secreta en formato iCal* en Calendar, y
   pégala.
+- **Otra cuenta de Google** (si trabajas con dos): con la principal ya conectada, **Agregar otra cuenta de Google**. En tu equipo escribes su
+  correo y entras en la ventana que se abre; en el servidor, pegas la dirección secreta de su calendario o usas **Continuar con otra cuenta de
+  Google** si aparece. La lista muestra cada cuenta con su estado. De las adicionales Linky solo lee: sus reuniones y correos entran en tu día,
+  y la misma reunión en dos calendarios cuenta una vez. Ripor, Google Chat y todo lo que se escribe siguen con tu cuenta principal.
 - **Ripor:** pulsa **Conectar Ripor**, arrastra el botón a tu barra de favoritos y púlsalo en ripor.co con tu sesión iniciada.
   Después vuelve a iniciar sesión en Ripor: la de antes pasó a Linky. Linky la mantiene activa; si vence, te avisa.
 - **Google Chat** (opcional): pega el enlace del espacio (*Apps e integraciones → Webhooks*), o usa el que puso tu líder.
@@ -133,6 +137,7 @@ Lo que pegas se guarda cifrado y no se vuelve a mostrar. Desde la terminal de tu
 
 ```bash
 npm run linky -- google login                  # Calendar, Gmail, Chat y Ripor con Google
+npm run linky -- google login --account <correo>   # opcional: otra cuenta, solo lectura
 npm run linky -- ripor login                   # toma lo de tu último día reportado
 npm run linky -- profile                       # lo que Linky sabe de ti; --set '<json>' lo corrige
 npm run linky -- chat login                    # opcional
@@ -1074,6 +1079,12 @@ Azure DevOps → Cambiar token** de esa organización, o con `npm run linky -- a
 
 **La ventana de `google login` no se cierra.** Google pidió confirmar tu identidad («Demuestra que eres tú»):
 complétalo en esa ventana. Se cierra sola cuando Calendar carga con tu sesión.
+
+**Una de mis cuentas de Google dice «Hay que volver a conectarla».** Su sesión venció: mientras tanto tu día sale sin sus reuniones y lo avisa. Pulsa
+**Volver a conectar** en esa cuenta, en **Conectores → Google**. Las demás no se tocan.
+
+**Tenía una segunda carpeta de datos para mi otra cuenta de Google.** Ya no hace falta: agrega esa cuenta en **Conectores → Google**. Linky no lee ni borra
+esa carpeta; cuando veas las reuniones de las dos cuentas en tu día, puedes dejar de usarla.
 
 **Google dice «Por actualizar».** Tus datos se actualizan mientras tienes Linky abierta: pulsa **Actualizar Google** y haz lo que
 diga la pestaña que se abre: dejarla abierta o cerrarla.

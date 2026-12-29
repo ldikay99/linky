@@ -11,7 +11,7 @@ import { googleFailureMessage, GoogleReadError } from "../browser/googleRead.js"
 import { loadBridge } from "../google/bridge.js";
 import { browserForbidden } from "../browser/shared.js";
 import { readCalendarDay, type CalendarDay } from "../calendar/export.js";
-import { gmailDay, type MailItem } from "../mail/gmail.js";
+import { mailDay, type AccountMail } from "../mail/accounts.js";
 import { holidayName } from "../ripor/holidays.js";
 import { loadMeetingRules } from "../calendar/meetings.js";
 import { devDay, devView } from "./devCmd.js";
@@ -68,13 +68,16 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
 
   // Calendar y correos comparten el perfil de navegador: van en secuencia dentro de este trabajo.
   // `null` = se intentó y faltó (distinto de "no hubo reuniones/correos").
-  let mail: MailItem[] | null | undefined;
+  let mail: AccountMail[] | null | undefined;
+  // De una cuenta adicional: lo demás sí cargó, así que la fuente queda parcial y se dice cuál faltó.
+  let mailPartial = false;
   let googleSessionExpired = false;
   const calendarJob = (async () => {
     let cal: CalendarDay | null | undefined;
     if (!a.has("--no-calendar")) {
       try {
         cal = await readCalendarDay({ dateYmd, dataDir, rules: await loadMeetingRules(dataDir) });
+        for (const c of cal.cuentas ?? []) if (!c.ok) errores[`calendar ${c.cuenta}`] = `${c.cuenta}: ${c.motivo ?? "no se pudo leer"}`;
       } catch (e) {
         errores.calendar = errorLine(e, 200);
         googleSessionExpired = e instanceof GoogleReadError && e.kind === "sesion";
@@ -88,7 +91,10 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
         mail = null;
       } else {
         try {
-          mail = await gmailDay({ dateYmd, box: "sent", dataDir });
+          const r = await mailDay({ dateYmd, box: "sent", dataDir });
+          mail = r.items;
+          mailPartial = r.fallas.length > 0;
+          for (const f of r.fallas) errores[`correos ${f.cuenta}`] = `${f.cuenta}: ${f.motivo}`;
         } catch (e) {
           errores.correos = errorLine(e, 200);
           googleSessionExpired ||= e instanceof GoogleReadError && e.kind === "sesion";
@@ -119,10 +125,10 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
   const fuentes: Record<string, string> = {
     azure: azureFailed ? (azure.reports.length ? "parcial" : "faltó") : "ok",
     ripor: errores.ripor ? "faltó" : "ok",
-    calendar: calendar === undefined ? "omitida" : calendar === null ? "faltó" : calendar.fuente === "vista del día" ? "vista del día (sin adjuntos ni Meet)" : "ok",
+    calendar: calendar === undefined ? "omitida" : calendar === null ? "faltó" : calendar.cuentas?.some((c) => !c.ok) ? "parcial" : calendar.fuente === "vista del día" ? "vista del día (sin adjuntos ni Meet)" : "ok",
     desarrollo: errores.desarrollo ? "faltó" : "ok",
   };
-  if (a.has("--mail")) fuentes.correos = mail === null ? "faltó" : "ok";
+  if (a.has("--mail")) fuentes.correos = mail === null ? "faltó" : mailPartial ? "parcial" : "ok";
   const faltaron = Object.entries(fuentes)
     .filter(([, v]) => v === "faltó" || v === "parcial")
     .map(([k]) => k);
@@ -176,10 +182,11 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
       minutos: e.minutes,
       respuesta: e.myResponse,
       meet: e.meetUrl,
+      cuentas: e.cuentas,
       evidencias: e.attachments.map((x) => ({ tipo: x.mime, titulo: x.title, url: x.url })),
     })),
     desarrollo: dev ? devView(dev, azure.reports.flatMap((r) => r.items.map((i) => i.id))) : undefined,
-    correosEnviados: mail ? mail.map((m) => ({ hora: m.time, asunto: m.subject, para: m.people, enlace: m.url })) : mail,
+    correosEnviados: mail ? mail.map((m) => ({ hora: m.time, asunto: m.subject, para: m.people, enlace: m.url, cuenta: m.cuenta })) : mail,
     ripor: riporReports
       ? {
           reportado: reported,

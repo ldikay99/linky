@@ -7,13 +7,13 @@
 import { ICAL_INPUT_ENV } from "../../../agent/lib/calendar/ical.js";
 import { RIPOR_SESSION_INPUT_ENV } from "../../../agent/lib/ripor/http/session.js";
 import { GITHUB_CLIENT_ID_ENV, GITHUB_TOKEN_INPUT_ENV } from "../../../agent/lib/dev/github.js";
-import type { Connector, ConnectorId, ConnectorsResponse, GitHubAccountView, MeetingItem } from "../../shared/protocol.js";
+import type { Connector, ConnectorId, ConnectorsResponse, GitHubAccountView, GoogleExtraView, MeetingList } from "../../shared/protocol.js";
 import type { UserRow } from "../store/db.js";
 import { CLI_HINT, cliError } from "./cliError.js";
 import { cli, serializedFor, type Workspace } from "./workspace.js";
 
 type Fallo = "falta" | "vencida" | "sin_respuesta" | "revisar";
-type Check = { area: string; ok: boolean; detail?: string; fix?: string; fallo?: Fallo; cuenta?: string; vence?: string; navegador?: boolean };
+type Check = { area: string; ok: boolean; detail?: string; fix?: string; fallo?: Fallo; cuenta?: string; vence?: string; navegador?: boolean; forma?: GoogleExtraView["via"] };
 
 const CACHE_MS = 90_000;
 export const CONNECTOR_IDS = ["azure", "google", "ripor", "chat", "dev", "github"] as const satisfies readonly ConnectorId[];
@@ -198,6 +198,21 @@ function googleConnector(checks: Check[]): Connector {
   return { ...rest, state: "attention", label: ical.fallo === "vencida" ? "Revisar" : "Sin respuesta", details: [icalText!], fix: undefined, issues: [icalText!], error: icalText };
 }
 
+const EXTRA = /^google adicional /;
+/**
+ * Google con sus cuentas adicionales (solo lectura). El estado del conector sigue siendo el de la principal, que es la que usan Ripor,
+ * Google Chat y toda escritura; cada adicional lleva el suyo al lado.
+ */
+function googleWithExtras(checks: Check[]): Connector {
+  const main = googleConnector(checks.filter((c) => !EXTRA.test(c.area)));
+  const extras = checks
+    .filter((c) => EXTRA.test(c.area))
+    .map((c): GoogleExtraView => ({ email: c.cuenta ?? c.area.replace(EXTRA, ""), via: c.forma ?? "navegador", state: c.ok ? "connected" : c.fallo === "vencida" ? "expired" : "unanswered" }));
+  if (!extras.length) return main;
+  const text = { connected: "también se lee (solo lectura)", expired: "no se puede leer: hay que volver a conectarla", unanswered: "no respondió al revisarla" };
+  return { ...main, details: [...main.details, ...extras.map((x) => `${x.email}: ${text[x.state]}.`)], googleExtras: extras };
+}
+
 /** GitHub: cada cuenta (de empresa o personal) con su estado, su vencimiento si GitHub lo informa y qué alcanza. */
 function githubConnector(checks: Check[]): Connector {
   const base = connector("github", checks);
@@ -234,7 +249,7 @@ function githubConnector(checks: Check[]): Connector {
 /** El estado de un conector a partir de las comprobaciones del diagnóstico. */
 export function mapConnector(id: ConnectorId, checks: Check[]): Connector {
   const own = checks.filter((c) => AREA[id].test(c.area));
-  return id === "azure" ? azureConnector(own) : id === "google" ? googleConnector(own) : id === "github" ? githubConnector(own) : connector(id, own);
+  return id === "azure" ? azureConnector(own) : id === "google" ? googleWithExtras(own) : id === "github" ? githubConnector(own) : connector(id, own);
 }
 
 /** Avisos que no son de un conector: el servidor y las reglas del área sobre el sprint. */
@@ -420,6 +435,27 @@ export function createConnectors() {
     return r;
   }
 
+  /** Otra cuenta de Google, solo lectura, en su propia ventana y con su propio perfil. La principal no se toca. */
+  async function loginExtra(user: UserRow, ws: Workspace, email: string) {
+    const r = await serializedFor(user.id, () => cli(ws, ["google", "login", "--account", email], { timeoutMs: 600_000, waitsForPerson: true }));
+    invalidate(user, "google");
+    return r;
+  }
+
+  /** De otra cuenta, solo el calendario, con su dirección secreta iCal. */
+  async function connectExtraCalendar(user: UserRow, ws: Workspace, address: string) {
+    const r = await cli(ws, ["calendar", "connect", "--extra"], { timeoutMs: 60_000, env: { [ICAL_INPUT_ENV]: address.trim() } });
+    invalidate(user, "google");
+    return r;
+  }
+
+  /** Desconecta solo esa cuenta adicional. */
+  async function disconnectExtra(user: UserRow, ws: Workspace, email: string) {
+    const r = await serializedFor(user.id, () => cli(ws, ["google", "disconnect", "--account", email], { timeoutMs: 120_000 }));
+    invalidate(user, "google");
+    return r;
+  }
+
   async function logout(user: UserRow, ws: Workspace, which: "google" | "ripor" | "chat") {
     const r = which === "chat" ? await cli(ws, ["chat", "disconnect"], { timeoutMs: 60_000 }) : await serializedFor(user.id, () => cli(ws, [which, "logout"], { timeoutMs: 120_000 }));
     if (which === "google") forget(user, "google", "ripor", "chat");
@@ -442,12 +478,15 @@ export function createConnectors() {
   }
 
   /** Reuniones de un día o, con `weeks`, cada título de las últimas semanas con cuántas veces aparece. */
-  async function meetings(ws: Workspace, q: { date?: string; weeks?: number }): Promise<{ items: MeetingItem[]; error?: string }> {
+  async function meetings(ws: Workspace, q: { date?: string; weeks?: number }): Promise<MeetingList> {
     const r = await cli(ws, ["calendar", "meetings", ...(q.date ? ["--date", q.date] : []), ...(q.weeks ? ["--weeks", String(q.weeks)] : [])], { timeoutMs: 180_000 });
     if (!r.ok || !r.json) return { items: [], error: cliError(r.text) };
-    const j = r.json as { eventos?: Array<{ titulo: string; veces: number; estado: string }>; sinConfirmar?: unknown; confirmadas?: unknown; ignoradas?: unknown };
+    const j = r.json as { eventos?: Array<{ titulo: string; veces: number; estado: string; cuentas?: string[] }>; sinConfirmar?: unknown; confirmadas?: unknown; ignoradas?: unknown; cuentas?: Array<{ cuenta: string; ok: boolean; motivo?: string }> };
+    // Una cuenta adicional sin leer se dice: sin sus reuniones, la lista no es todo su calendario.
+    const missing = (j.cuentas ?? []).filter((c) => !c.ok).map((c) => `Faltan las reuniones de ${c.cuenta}: ${c.motivo ?? "no se pudo leer"}.`);
+    const notice = missing.length ? { notice: missing.join(" ") } : {};
     if (j.eventos) {
-      return { items: j.eventos.map((e) => ({ title: e.titulo, times: e.veces, status: e.estado === "confirmada" ? ("confirmed" as const) : e.estado === "ignorada" ? ("ignored" as const) : ("pending" as const) })) };
+      return { items: j.eventos.map((e) => ({ title: e.titulo, times: e.veces, status: e.estado === "confirmada" ? ("confirmed" as const) : e.estado === "ignorada" ? ("ignored" as const) : ("pending" as const), ...(e.cuentas ? { accounts: e.cuentas } : {}) })), ...notice };
     }
     const titles = (v: unknown) => (Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : String((x as { titulo?: string }).titulo ?? ""))).filter(Boolean) : []);
     return {
@@ -456,6 +495,7 @@ export function createConnectors() {
         ...titles(j.confirmadas).map((title) => ({ title, status: "confirmed" as const })),
         ...titles(j.ignoradas).map((title) => ({ title, status: "ignored" as const })),
       ],
+      ...notice,
     };
   }
 
@@ -534,7 +574,7 @@ export function createConnectors() {
     return r;
   }
 
-  return { settled, status, one, lines, notices, invalidate, forget, connectGitHubToken, githubDeviceStart, githubDeviceCheck, disconnectGitHub, githubEmails, githubEmail, connectAzure, disconnectAzure, setAzurePrimary, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devEvidence, devDisconnect };
+  return { settled, status, one, lines, notices, invalidate, forget, connectGitHubToken, githubDeviceStart, githubDeviceCheck, disconnectGitHub, githubEmails, githubEmail, connectAzure, disconnectAzure, setAzurePrimary, login, logout, connectRipor, connectCalendar, disconnectCalendar, loginExtra, connectExtraCalendar, disconnectExtra, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devEvidence, devDisconnect };
 }
 
 export type Connectors = ReturnType<typeof createConnectors>;

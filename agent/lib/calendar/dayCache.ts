@@ -6,11 +6,12 @@
  * entre procesos, no se guarda nada.
  */
 import { randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { linkyDataDir } from "../security/paths.js";
 import type { SecretStore } from "../security/secretStore.js";
 import { openSecret, sealSecret } from "../security/vaultStore.js";
+import { withLock } from "../storage/fileLock.js";
 import { writePrivateJson } from "../storage/jsonFile.js";
 import type { CalendarDay } from "./export.js";
 import { classifyEvent, type MeetingRules } from "./meetings.js";
@@ -36,9 +37,9 @@ async function keyOf(store: SecretStore, create: boolean): Promise<Buffer | null
   return key;
 }
 
-/** Qué se pidió: el mismo día con otras opciones (otros días, todos los calendarios, solo la vista) es otra lectura. */
-export function calendarCacheKey(input: { dateYmd: string; allCalendars?: boolean; timeZone?: string; mode?: string; otherDays?: string[] }): string {
-  return JSON.stringify([input.dateYmd, Boolean(input.allCalendars), input.timeZone ?? "", input.mode ?? "auto", [...(input.otherDays ?? [])].sort()]);
+/** Qué se pidió: el mismo día con otras opciones (otros días, todos los calendarios, solo la vista) o de otra cuenta es otra lectura. */
+export function calendarCacheKey(input: { dateYmd: string; allCalendars?: boolean; timeZone?: string; mode?: string; otherDays?: string[]; account?: string }): string {
+  return JSON.stringify([input.dateYmd, Boolean(input.allCalendars), input.timeZone ?? "", input.mode ?? "auto", [...(input.otherDays ?? [])].sort(), ...(input.account ? [input.account] : [])]);
 }
 
 /** Las reuniones según las reglas de ahora. */
@@ -71,12 +72,18 @@ export async function cachedCalendarDay(store: SecretStore, dataDir: string | un
 /** Guarda lo leído (sin clasificar) y descarta lo vencido. Si no se puede guardar, la lectura sigue igual. */
 export async function rememberCalendarDay(store: SecretStore, dataDir: string | undefined, key: string, day: CalendarDay, now = Date.now()): Promise<void> {
   try {
-    const secret = await keyOf(store, true);
-    if (!secret) return;
-    const keep = (await load(dataDir, secret)).filter((e) => e.key !== key && now - e.at < CALENDAR_DAY_CACHE_MS);
-    const entries = [{ key, at: now, day: classify(day, undefined) }, ...keep].slice(0, MAX_ENTRIES);
-    await writePrivateJson(fileOf(dataDir), { sellado: sealSecret(secret, AAD, JSON.stringify({ v: 1, entries } satisfies CacheFile)) }, { space: 0 });
+    // Con varias cuentas se guardan casi a la vez: una no borra lo que acaba de guardar la otra.
+    await withLock(fileOf(dataDir), async () => {
+      const secret = await keyOf(store, true);
+      if (!secret) return;
+      const keep = (await load(dataDir, secret)).filter((e) => e.key !== key && now - e.at < CALENDAR_DAY_CACHE_MS);
+      const entries = [{ key, at: now, day: classify(day, undefined) }, ...keep].slice(0, MAX_ENTRIES);
+      await writePrivateJson(fileOf(dataDir), { sellado: sealSecret(secret, AAD, JSON.stringify({ v: 1, entries } satisfies CacheFile)) }, { space: 0 });
+    });
   } catch {
     // Sin caché, la próxima consulta vuelve a abrir el navegador: nada más cambia.
   }
 }
+
+/** Olvida lo guardado (al desconectar una cuenta). */
+export const forgetCalendarDays = (dataDir?: string): Promise<void> => rm(fileOf(dataDir), { force: true });

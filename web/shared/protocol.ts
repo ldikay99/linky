@@ -353,6 +353,8 @@ export type Connector = {
   googleBridge?: boolean;
   /** Solo Google: se actualiza por el navegador de la persona, mientras tiene Linky abierta. */
   googleByBrowser?: boolean;
+  /** Solo Google: las otras cuentas, de solo lectura. `state` y `error` son siempre de la principal; una de estas que falla se ve aquí. */
+  googleExtras?: GoogleExtraView[];
   /** Cuenta conectada (nombre, correo o chat). */
   account?: string;
   /** Vencimiento de la credencial (YYYY-MM-DD), si se conoce. */
@@ -371,6 +373,9 @@ export type Connector = {
   githubDevice?: boolean;
 };
 
+/** `via`: con la ventana de Google de este equipo, con «Continuar con Google» o solo el calendario por su dirección iCal. */
+export type GoogleExtraView = { email: string; via: "navegador" | "google" | "ical"; state: "connected" | "expired" | "unanswered" };
+
 export type GitHubAccountView = { login: string; host: string; state: "connected" | "expired" | "unanswered"; expiresOn?: string; detail?: string };
 
 /** «Conectar con GitHub» en curso: el código corto y dónde escribirlo. El código de sondeo nunca sale del servidor. */
@@ -385,8 +390,10 @@ export type ConnectorsResponse = {
   unreadable?: boolean;
 };
 
-/** times: cuántas veces aparece en las semanas leídas. */
-export type MeetingItem = { title: string; status: "confirmed" | "pending" | "ignored"; times?: number };
+/** times: cuántas veces aparece en las semanas leídas. accounts: con varias cuentas de Google, de cuáles viene. */
+export type MeetingItem = { title: string; status: "confirmed" | "pending" | "ignored"; times?: number; accounts?: string[] };
+/** `notice`: una cuenta de Google que no se pudo leer; sus reuniones faltan en la lista. */
+export type MeetingList = { items: MeetingItem[]; error?: string; notice?: string };
 
 type Span = { start: string; end: string };
 type Counted = Array<{ name: string; tasks: number }>;

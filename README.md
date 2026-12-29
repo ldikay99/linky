@@ -190,11 +190,12 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `chat status` / `chat read` | `chat_status` / `chat_read` | Chat de reporte y sus últimos mensajes |
 | `chat draft` / `chat send` | `chat_draft` / `chat_send` | Mensaje de inicio o cierre y su envío |
 | `chat reconcile [--id]` | `chat_reconcile` | Envío incierto: lee el chat y lo marca enviado o no enviado, sin publicar |
-| `google status` | `google_status` | Sesión de Google del navegador de Linky |
+| `google status` | `google_status` | Sesión de Google del navegador de Linky y, si hay, cada cuenta adicional con su estado |
 
 Solo CLI (inicio de sesión o configuración): `azure connect|login|use|expires|logout`, `ripor login|logout|catalog|setup`,
 `calendar connect|disconnect` (dirección secreta iCal: Calendar sin navegador), `google login|logout`,
-`google connect|disconnect` («Continuar con Google» de la web), `chat login|disconnect|template`, `dev scan|remove` (scan: carpetas locales, solo para repos fuera de Azure),
+`google connect|disconnect` («Continuar con Google» de la web; con `--account <correo>`, `google login` y `google disconnect` conectan y
+quitan una cuenta adicional de solo lectura, y `calendar connect --extra`, solo su calendario), `chat login|disconnect|template`, `dev scan|remove` (scan: carpetas locales, solo para repos fuera de Azure),
 `browser setup|status`, `mcp`, `mcp-config`.
 
 `--org` acepta la dirección de la organización, su nombre o su etiqueta; `--project`, el nombre o una parte única de él; `--date`,

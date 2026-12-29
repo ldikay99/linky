@@ -4,6 +4,8 @@
  * UNTIL, COUNT), EXDATE y ocurrencias movidas (RECURRENCE-ID). Solo lectura.
  */
 
+import { eventUid } from "./uid.js";
+
 export type IcsAttachment = { url: string; title?: string; mime?: string };
 
 export type IcsEvent = {
@@ -197,6 +199,8 @@ export type DayEvent = {
   attendees: number;
   myResponse?: string;
   location?: string;
+  /** Interno, para reconocer la misma reunión en dos cuentas (merge.ts): identificador común e inicio. No sale de Linky. */
+  ref?: { uid: string; at?: number };
 };
 
 export function hhmm(utcMs: number, tz: string): string {
@@ -271,6 +275,7 @@ export function eventsOnDate(events: IcsEvent[], dateYmd: string, tz: string, se
       attendees: e.attendees.length,
       myResponse: me?.partstat,
       location: e.location && !/^https?:/.test(e.location) ? e.location : undefined,
+      ref: { uid: eventUid(e.uid), at: startMs },
     });
   }
   return out.sort((a, b) => a.sort - b.sort).map(({ sort: _s, ...rest }) => rest);
