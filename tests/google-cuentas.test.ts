@@ -233,6 +233,16 @@ describe("dos cuentas", () => {
     expect(horas(d.otros![0])).toEqual(["09:00 Seguimiento", "11:00 Comité"]);
   });
 
+  it("si de una cuenta solo se leyó un día de varios, se dice: los demás no pasan por días sin reuniones", () => {
+    const dia = (dateYmd: string): CalendarDay => ({ dateYmd, timeZone: "America/Bogota", events: [], holidays: [], calendars: [] });
+    const principal = { ...dia("2026-11-26"), fuente: "vista del día" as const };
+    const otra = { ...dia("2026-11-26"), otros: [dia("2026-11-25"), dia("2026-11-24")] };
+    const d = mergeCalendarDays(principal, [{ cuenta: OTRA, day: otra }], [], PRINCIPAL);
+    expect(d.cuentas).toEqual([{ cuenta: PRINCIPAL, principal: true, ok: true, motivo: expect.stringContaining("2 de los 3 días") }, { cuenta: OTRA, ok: true }]);
+    expect(d.aviso).toContain(`De ${PRINCIPAL} no se leyeron 2 de los 3 días`);
+    expect(mergeCalendarDays({ ...principal, otros: otra.otros }, [{ cuenta: OTRA, day: otra }], [], PRINCIPAL).aviso).toBeUndefined();
+  });
+
   it("lo leído hace unos minutos no mezcla cuentas ni vuelve a abrir navegadores", async () => {
     perfiles.set("linky", { cuenta: PRINCIPAL, ics: ics([SEGUIMIENTO]) });
     await conectarNavegador(OTRA, [COMITE]);

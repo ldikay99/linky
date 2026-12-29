@@ -142,7 +142,7 @@ export type CalendarDay = {
   aviso?: string;
   /** Los demás días pedidos (`otherDays`): salen de la misma lectura; la vista del día no los trae. */
   otros?: CalendarDay[];
-  /** Solo con cuentas adicionales: cada cuenta y si se pudo leer. Con `ok: false`, sus reuniones faltan. */
+  /** Solo con cuentas adicionales: cada cuenta y si se pudo leer. Con `ok: false`, sus reuniones faltan; con `motivo` y `ok: true`, solo las de algunos días. */
   cuentas?: Array<{ cuenta: string; principal?: true; ok: boolean; motivo?: string }>;
 };
 

@@ -67,15 +67,21 @@ export function mergeCalendarDays(main: CalendarDay, extras: ExtraDay[], failed:
       extras.flatMap((x) => x.day.otros?.filter((o) => o.dateYmd === ymd).map((day) => ({ cuenta: x.cuenta, day })) ?? []),
     ),
   );
+  // La vista del día trae solo el día pedido: lo que falta de los demás se dice, no pasa por días sin reuniones.
+  const read = [{ cuenta, principal: true as const, day: main }, ...extras].map(({ day, ...x }) => {
+    const missing = dates.filter((ymd) => !day.otros?.some((o) => o.dateYmd === ymd)).length;
+    return { ...x, ok: true, ...(missing ? { motivo: `de ${x.cuenta} no se leyeron ${missing} de los ${dates.length + 1} días: sus reuniones de esos días faltan aquí` } : {}) };
+  });
   const avisos = [
     main.aviso,
     ...extras.filter((x) => x.day.aviso).map((x) => `${x.cuenta}: ${x.day.aviso}`),
+    ...read.flatMap((x) => (x.motivo ? [`${x.motivo[0].toUpperCase()}${x.motivo.slice(1)}.`] : [])),
     ...failed.map((f) => `No se leyó el calendario de ${f.cuenta}: ${f.motivo}. Sus reuniones faltan aquí.`),
   ].filter(Boolean);
   return {
     ...mergeOne(main, cuenta, extras),
     ...(otros.length ? { otros } : {}),
     ...(avisos.length ? { aviso: avisos.join(" ") } : {}),
-    cuentas: [{ cuenta, principal: true, ok: true }, ...extras.map((x) => ({ cuenta: x.cuenta, ok: true })), ...failed.map((f) => ({ cuenta: f.cuenta, ok: false, motivo: f.motivo }))],
+    cuentas: [...read, ...failed.map((f) => ({ cuenta: f.cuenta, ok: false, motivo: f.motivo }))],
   };
 }

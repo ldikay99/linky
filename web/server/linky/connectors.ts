@@ -483,7 +483,7 @@ export function createConnectors() {
     if (!r.ok || !r.json) return { items: [], error: cliError(r.text) };
     const j = r.json as { eventos?: Array<{ titulo: string; veces: number; estado: string; cuentas?: string[] }>; sinConfirmar?: unknown; confirmadas?: unknown; ignoradas?: unknown; cuentas?: Array<{ cuenta: string; ok: boolean; motivo?: string }> };
     // Una cuenta adicional sin leer se dice: sin sus reuniones, la lista no es todo su calendario.
-    const missing = (j.cuentas ?? []).filter((c) => !c.ok).map((c) => `Faltan las reuniones de ${c.cuenta}: ${c.motivo ?? "no se pudo leer"}.`);
+    const missing = (j.cuentas ?? []).filter((c) => !c.ok || c.motivo).map((c) => (c.ok ? `${c.motivo![0].toUpperCase()}${c.motivo!.slice(1)}.` : `Faltan las reuniones de ${c.cuenta}: ${c.motivo ?? "no se pudo leer"}.`));
     const notice = missing.length ? { notice: missing.join(" ") } : {};
     if (j.eventos) {
       return { items: j.eventos.map((e) => ({ title: e.titulo, times: e.veces, status: e.estado === "confirmada" ? ("confirmed" as const) : e.estado === "ignorada" ? ("ignored" as const) : ("pending" as const), ...(e.cuentas ? { accounts: e.cuentas } : {}) })), ...notice };
