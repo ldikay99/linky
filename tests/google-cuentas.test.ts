@@ -55,6 +55,7 @@ const { eventUid, chipUid } = await import("../agent/lib/calendar/uid.js");
 const { mergeCalendarDays } = await import("../agent/lib/calendar/merge.js");
 const { runCalendarCommand } = await import("../agent/lib/cli/calendarCmd.js");
 const { runGoogleCommand } = await import("../agent/lib/cli/googleCmd.js");
+const { googleStatusFrom } = await import("../agent/lib/cli/googleStatus.js");
 const { runDoctor } = await import("../agent/lib/cli/doctorCmd.js");
 const { loadGoogleExtras, saveGoogleExtra } = await import("../agent/lib/google/accounts.js");
 const { connectExtraOAuth } = await import("../agent/lib/google/extras.js");
@@ -224,7 +225,18 @@ describe("`google status`: cuál es la principal, cuáles las adicionales y cóm
     const s = await estado();
     expect(s).toMatchObject({ principal: { cuenta: PRINCIPAL, lee: "solo Calendar", estado: "conectada" }, cuentasAdicionales: [{ cuenta: OTRA, estado: "hay que volver a conectarla", arreglo: expect.stringContaining("Conectores › Google") }] });
     expect(JSON.stringify(s)).not.toContain("npm run");
+    // Sin ventana ni «Continuar con Google», de otra cuenta solo se puede el calendario: no se promete más.
+    expect(s.agregarOtra).toMatch(/dirección secreta.*solo Calendar/);
+    vi.stubEnv("LINKY_NO_BROWSER", "");
+    expect((await estado()).agregarOtra).toMatch(/ventana.*Calendar y Gmail/);
+    abiertos.length = 0;
     expect(abiertos).toEqual([]);
+  });
+
+  it("el puente por el navegador que espera a la persona está conectado, solo por actualizar", () => {
+    const s = googleStatusFrom([{ area: "google puente", ok: false, fallo: "vencida", navegador: true, cuenta: PRINCIPAL, detail: "atrasado" }]);
+    expect(s.principal).toMatchObject({ cuenta: PRINCIPAL, estado: "por actualizar", arreglo: expect.stringContaining("Actualizar Google") });
+    expect(googleStatusFrom([{ area: "google puente", ok: false, fallo: "vencida", cuenta: PRINCIPAL, detail: "sin señal" }]).principal).toMatchObject({ estado: "hay que volver a conectarla" });
   });
 
   it("la principal no se desconecta como si fuera adicional, y dice dónde se hace", async () => {

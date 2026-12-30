@@ -586,7 +586,7 @@ const DEFINITIONS: ToolDef[] = [
   {
     name: "google_status",
     description:
-      "Las cuentas de Google de la persona: cuál es la principal y cuáles son adicionales o complementarias (de otra empresa, la personal), qué se lee de cada una, si funciona y cómo conectarla de nuevo ('arreglo'). " +
+      "Las cuentas de Google de la persona: cuál es la principal y cuáles son adicionales o complementarias (de otra empresa, la personal), qué se lee de cada una, si funciona, cómo conectarla de nuevo ('arreglo') y cómo se agrega otra en esta instalación ('agregarOtra': cambia de un servidor a otro; míralo antes de explicarlo). " +
       "La principal es la que usan Ripor, Google Chat, Drive, las hojas y todo lo que se escribe; de las adicionales solo se lee.",
     properties: {},
     browser: true,
