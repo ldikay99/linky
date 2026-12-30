@@ -190,7 +190,8 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `chat status` / `chat read` | `chat_status` / `chat_read` | Chat de reporte y sus últimos mensajes |
 | `chat draft` / `chat send` | `chat_draft` / `chat_send` | Mensaje de inicio o cierre y su envío |
 | `chat reconcile [--id]` | `chat_reconcile` | Envío incierto: lee el chat y lo marca enviado o no enviado, sin publicar |
-| `google status` | `google_status` | Sesión de Google del navegador de Linky y, si hay, cada cuenta adicional con su estado |
+| `google status` | `google_status` | Cuentas de Google: la principal y las adicionales, qué se lee de cada una, su estado y su arreglo |
+| `google disconnect --account` | `google_disconnect` | Desconecta una cuenta de Google adicional, con el sí de la persona |
 
 Solo CLI (inicio de sesión o configuración): `azure connect|login|use|expires|logout`, `ripor login|logout|catalog|setup`,
 `calendar connect|disconnect` (dirección secreta iCal: Calendar sin navegador), `google login|logout`,

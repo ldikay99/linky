@@ -121,7 +121,8 @@ hay ventana; en **Conectores**:
   pégala.
 - **Otra cuenta de Google** (si trabajas con dos): con la principal ya conectada, **Agregar otra cuenta de Google**. En tu equipo escribes su
   correo y entras en la ventana que se abre; en el servidor, pegas la dirección secreta de su calendario o usas **Continuar con otra cuenta de
-  Google** si aparece. La lista muestra cada cuenta con su estado. De las adicionales Linky solo lee: sus reuniones y correos entran en tu día,
+  Google** si aparece. La lista muestra cada cuenta con su estado, y en cada adicional **Actualizar**, **Volver a conectar** y
+  **Desconectar**. También puedes preguntarle a Linky qué cuentas tienes o pedirle que desconecte una. De las adicionales Linky solo lee: sus reuniones y correos entran en tu día,
   y la misma reunión en dos calendarios cuenta una vez. Ripor, Google Chat y todo lo que se escribe siguen con tu cuenta principal.
 - **Ripor:** pulsa **Conectar Ripor**, arrastra el botón a tu barra de favoritos y púlsalo en ripor.co con tu sesión iniciada.
   Después vuelve a iniciar sesión en Ripor: la de antes pasó a Linky. Linky la mantiene activa; si vence, te avisa.

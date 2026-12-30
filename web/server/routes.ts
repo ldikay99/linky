@@ -99,7 +99,7 @@ export function registerRoutes(
   // IA de la plataforma: los proveedores que conecta el admin (o, sin ninguno, la del entorno), sin reiniciar.
   const ai = isAiHub(input.ai) ? input.ai : createAiHub({ config: input.config, store: input.store, base: input.ai });
   const uso = createUso({ config: input.config, store: input.store, ai, files: input.files });
-  const deps = { ...input, ai, uso, connections: connectors.lines };
+  const deps = { ...input, ai, uso, connections: connectors.lines, connectorChanged: connectors.changed };
   const { store, files, workspaces, config } = deps;
   const platform = deps.platform ?? createPlatform(config, store);
   const hours = deps.hours ?? createHoursReports();

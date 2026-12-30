@@ -14,7 +14,7 @@ import { AccountRow, Disconnect, GoogleSignIn, Otherwise, PasteConnect, Reveal }
 const EXTRA_STATE = { connected: "", expired: "Hay que volver a conectarla", unanswered: "No respondió" } as const;
 const EXTRA_HELP = {
   expired: "Mientras tanto sus reuniones y correos no entran en tu día. Las demás cuentas siguen igual.",
-  unanswered: "Google no respondió al revisar esta cuenta. Tu conexión sigue guardada: revisa de nuevo en un momento.",
+  unanswered: "Google no respondió al revisar esta cuenta. Tu conexión sigue guardada: pulsa «Actualizar» en un momento.",
 } as const;
 
 /** Abre la ventana de Google de este equipo para esa cuenta y espera a que la persona termine. */
@@ -40,13 +40,14 @@ function useWindowLogin(onDone: () => void) {
 
 const WINDOW_HINT = "Se abrió una ventana de Google en este equipo. Entra con esa cuenta; esta pantalla se actualiza sola.";
 
-/** Volver a conectar una cuenta, de la misma forma en que estaba. */
+/** Volver a conectar una cuenta, de la misma forma en que estaba (también una que funciona: renueva su sesión, su permiso o su dirección). */
 function Again({ x, onDone, onPaste }: { x: GoogleExtraView; onDone: () => void; onPaste: () => void }) {
   const { busy, error, login } = useWindowLogin(onDone);
   if (x.via === "google") return <GoogleSignIn extra size="sm" label="Volver a conectar" />;
+  const down = x.state === "expired";
   return (
     <>
-      <Button size="sm" variant="primary" icon="refresh" loading={busy} aria-label={`Volver a conectar ${x.email}`} onClick={() => (x.via === "ical" ? onPaste() : void login(x.email))}>
+      <Button size="sm" variant={down ? "primary" : "ghost"} icon={down ? "refresh" : "pencil"} loading={busy} aria-label={`Volver a conectar ${x.email}`} onClick={() => (x.via === "ical" ? onPaste() : void login(x.email))}>
         Volver a conectar
       </Button>
       {(error || busy) && <small className={error ? "field__error" : undefined}>{error ?? WINDOW_HINT}</small>}
@@ -91,7 +92,7 @@ function AddAccount({ onDone }: { onDone: () => void }) {
       <>
         {paste}
         <p className="login-action__hint">
-          <Icon name="info" size={14} /> De otra cuenta, en este servidor Linky solo puede leer el calendario.
+          <Icon name="info" size={14} /> De otra cuenta, aquí Linky lee el calendario: sus reuniones entran en tu día. Los correos y todo lo que se escribe van con tu cuenta principal.
         </p>
       </>
     );
@@ -134,12 +135,12 @@ export function GoogleAccounts({ c, busy, onChanged }: { c: Connector; busy: boo
               help={x.state === "connected" ? undefined : EXTRA_HELP[x.state]}
               actions={
                 <>
-                  {x.state === "expired" && <Again x={x} onDone={done} onPaste={() => setPasting(pasting === x.email ? null : x.email)} />}
-                  {x.state === "unanswered" && (
-                    <Button size="sm" icon="refresh" loading={busy} onClick={onChanged}>
-                      Revisar de nuevo
+                  {x.state !== "expired" && (
+                    <Button size="sm" icon="refresh" loading={busy} aria-label={`Actualizar ${x.email}`} onClick={onChanged}>
+                      Actualizar
                     </Button>
                   )}
+                  <Again x={x} onDone={done} onPaste={() => setPasting(pasting === x.email ? null : x.email)} />
                   <Disconnect
                     size="sm"
                     title={`Desconectar ${x.email}`}

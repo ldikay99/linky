@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { generateText, stepCountIs, streamText, type ModelMessage, type SystemModelMessage, type UserContent } from "ai";
 import { LIMITS } from "../../shared/limits.js";
 import { MSG } from "../../shared/messages.js";
-import type { ApprovalPart, Attachment, FilePart, StreamEvent, ToolPart, UiMessage, UiPart } from "../../shared/protocol.js";
+import type { ApprovalPart, Attachment, ConnectorId, FilePart, StreamEvent, ToolPart, UiMessage, UiPart } from "../../shared/protocol.js";
 import type { Ai } from "../ai/providers.js";
 import { BASE_TOOLS, FIND_TOOL, queryOf, rulesText, select, showOnly, type RulesPart } from "../ai/select.js";
 import { CACHE, DROP_BLOCK } from "../ai/claude.js";
@@ -27,7 +27,7 @@ import { createHoursReports, type HoursReports } from "../linky/hoursReport.js";
 import { roleCan } from "../../shared/roles.js";
 import { NO_SALIO, SI_ES_ERROR } from "../../shared/uso.js";
 import { askReason } from "../linky/permissions.js";
-import type { createWorkspaces } from "../linky/workspace.js";
+import type { Workspace, createWorkspaces } from "../linky/workspace.js";
 import type { Sheets } from "../puente/sheets.js";
 import type { Work } from "../work/index.js";
 import type { Memory } from "../memory/memory.js";
@@ -47,7 +47,7 @@ export type Emit = (e: StreamEvent) => void;
  * hours: informe de horas (para la herramienta del equipo); sin él, uno nuevo. connections: lo último que se supo de los
  * conectores de la persona (sin revisarlos de nuevo), para que la primera respuesta ya lo tenga en cuenta.
  */
-export type Deps = { config: Config; ai: Ai; store: Store; files: Files; workspaces: ReturnType<typeof createWorkspaces>; memory: Memory; hours?: HoursReports; work?: Work; sheets?: Sheets; connections?: (user: UserRow) => string[]; /** Topes, revisiones y registro (uso/index.ts); sin él, el del almacén. */ uso?: Uso };
+export type Deps = { config: Config; ai: Ai; store: Store; files: Files; workspaces: ReturnType<typeof createWorkspaces>; memory: Memory; hours?: HoursReports; work?: Work; sheets?: Sheets; connections?: (user: UserRow) => string[]; /** Un conector cambió desde el chat: volver a leerlo. */ connectorChanged?: (user: UserRow, ws: Workspace, id: ConnectorId) => void; /** Topes, revisiones y registro (uso/index.ts); sin él, el del almacén. */ uso?: Uso };
 
 type StoredUserPart = RulesPart | { type: "text"; text: string } | { type: "attachment"; id: string; name: string; mediaType: string };
 
@@ -210,6 +210,7 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
     if (!conv) throw expected(MSG.conversationNotFound, 404);
     const { transcript, history } = conv;
     const ctx: ToolContext = { user, ...teamContext(deps, user), sheets: deps.sheets, conversationId, ws: deps.workspaces.forUser(user), files: deps.files, ai: deps.ai, memory: deps.memory, store: deps.store, history, signal, evidenceUsed };
+    ctx.connectorChanged = (id) => deps.connectorChanged?.(user, ctx.ws, id);
     scratch = ctx.ws;
     /** Cambia un permiso en el mensaje donde esté y avisa a la interfaz. */
     const patchApproval = (id: string, patch: Partial<ApprovalPart>) => {

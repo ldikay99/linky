@@ -28,6 +28,10 @@ La persona puede tener, además de la principal, otras cuentas de solo lectura (
 `calendar connect --extra`; en la web, **Conectores → Google → Agregar otra cuenta de Google**). Entonces cada evento trae `cuentas` (de cuáles viene) y el
 día, `cuentas` con las que se leyeron. La misma reunión en dos calendarios sale **una vez**: no la sumes de nuevo.
 
+`google status` (`google_status`) dice cuál es la **principal** (la usan Ripor, Google Chat, Drive, las hojas y todo lo que se escribe) y cuáles son
+adicionales, qué se lee de cada una, su estado y su `arreglo`. Volver a conectarla: el mismo paso con que se conectó. Desconectar una:
+`google disconnect --account <correo>` (`google_disconnect`), solo si la persona lo pide.
+
 Si una cuenta tiene `ok: false`, sus reuniones **faltan**: díselo a la persona con el nombre de la cuenta y su `motivo`; nunca digas que ese día no tuvo
 reuniones. Los adjuntos solo se bajan de la principal.
 

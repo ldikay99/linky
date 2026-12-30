@@ -374,8 +374,18 @@ export function createConnectors() {
   /** Lo último que se supo de cada conector, en una línea y sin revisar nada. Vacío si aún no se ha mirado. */
   const lines = (user: UserRow) => CONNECTOR_IDS.flatMap((id) => {
     const c = known.get(user.id)?.get(id);
-    return c ? [`${c.name}: ${c.details.join(" ") || (c.state === "connected" ? "conectado" : "sin conectar")}`] : [];
+    // Con varias cuentas de Google, el asistente sabe de entrada cuál es la principal.
+    const main = c?.googleExtras?.length && c.account ? ` (cuenta principal: ${c.account})` : "";
+    return c ? [`${c.name}${main}: ${c.details.join(" ") || (c.state === "connected" ? "conectado" : "sin conectar")}`] : [];
   });
+
+  /** Cambió desde el chat: se olvida lo que se sabía y se lee otra vez por detrás. */
+  const changed = (user: UserRow, ws: Workspace, id: ConnectorId) => {
+    forget(user, id);
+    const p = one(user, ws, id);
+    pending.add(p);
+    void p.catch(() => undefined).finally(() => pending.delete(p));
+  };
 
   /** Lo que sigue en segundo plano después de conectar (las pruebas lo esperan). */
   const pending = new Set<Promise<unknown>>();
@@ -574,7 +584,7 @@ export function createConnectors() {
     return r;
   }
 
-  return { settled, status, one, lines, notices, invalidate, forget, connectGitHubToken, githubDeviceStart, githubDeviceCheck, disconnectGitHub, githubEmails, githubEmail, connectAzure, disconnectAzure, setAzurePrimary, login, logout, connectRipor, connectCalendar, disconnectCalendar, loginExtra, connectExtraCalendar, disconnectExtra, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devEvidence, devDisconnect };
+  return { settled, status, one, lines, notices, invalidate, forget, changed, connectGitHubToken, githubDeviceStart, githubDeviceCheck, disconnectGitHub, githubEmails, githubEmail, connectAzure, disconnectAzure, setAzurePrimary, login, logout, connectRipor, connectCalendar, disconnectCalendar, loginExtra, connectExtraCalendar, disconnectExtra, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devEvidence, devDisconnect };
 }
 
 export type Connectors = ReturnType<typeof createConnectors>;

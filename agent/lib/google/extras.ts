@@ -93,6 +93,8 @@ export async function disconnectExtra(store: SecretStore, raw: string | undefine
   const email = accountEmail(raw);
   const all = await loadGoogleExtras(dataDir);
   const x = all.find((a) => a.email === email);
+  if (!x && (await mainAccounts(store, dataDir)).includes(email))
+    throw new Error(`${email} es tu cuenta principal, no una adicional: la usan Ripor, Google Chat y todo lo que Linky escribe. ${process.env.LINKY_SECRET_ACTOR === "web" ? "Se desconecta en Conectores › Google." : "Se desconecta con: npm run linky -- google logout"}`);
   if (!x) throw new Error(`No hay una cuenta adicional ${email}.${all.length ? ` Conectadas: ${all.map((a) => a.email).join(", ")}.` : ""}`);
   const closed = await wipe(store, x, dataDir);
   await forgetGoogleExtra(email, dataDir);

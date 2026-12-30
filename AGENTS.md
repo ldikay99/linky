@@ -44,7 +44,8 @@ Cuando la persona lo pida o haga falta:
 - **Otra cuenta de Google** (trabaja para dos empresas, por ejemplo): `google login --account <correo>` abre su propia ventana; de esa cuenta
   Linky solo lee Calendar y Gmail. Solo su calendario: `calendar connect --extra`. Las reuniones y los correos de todas entran en el día, cada uno
   con su cuenta, y la misma reunión en dos calendarios cuenta una vez. Ripor, Chat, Drive y todo lo que se escribe siguen con la
-  principal. Quitarla: `google disconnect --account <correo>`.
+  principal. `google status` (`google_status`) dice cuál es la principal, cuáles las adicionales, su estado y cómo arreglar cada una. Volver a
+  conectarla: el mismo comando con que se conectó. Quitarla: `google disconnect --account <correo>` (`google_disconnect`), solo si lo pide.
 - **Inicio y cierre en Google Chat:** `chat login` (chat de reporte) y `chat template` con el formato de su área.
 - **Desarrollo:** `dev azure` busca con su token de Azure los repos donde subió cambios y los vincula (sin carpetas ni rutas);
   muéstrale la lista y quita los que no son de trabajo con `dev remove`. Otro repo: `dev add`. Los repos personales (también de

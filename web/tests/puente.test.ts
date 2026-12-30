@@ -24,6 +24,7 @@ import { BRIDGE_URL, createPuente } from "../server/puente/puente.js";
 import { headerRow, localFormula, normalizeFormula } from "../server/puente/sheets.js";
 import type { Google } from "../server/puente/index.js";
 import { cleanup, runCleanup, walk } from "./e2e/day.js";
+import { startFakeCalendar } from "./e2e/fakes.js";
 import { LINKY, joinByBrowser, startGoogleApps, withMinutes, withPage, type SheetSeed } from "./e2e/googleApps.js";
 import { bridgeFiles } from "../server/puente/script.js";
 import { FAST, HOST, addMember, bootstrapAdmin, makeApp, type App, type Browser } from "./harness.js";
@@ -86,7 +87,7 @@ function googleOf(a: App): Google {
 
 /** Un miércoles en horario de trabajo: lo que se prueba no depende de a qué hora corren las pruebas. */
 const WORKDAY = Date.parse("2026-12-16T10:00:00-05:00"), NIGHT = Date.parse("2026-12-16T21:00:00-05:00");
-async function setup(backend: (typeof BACKENDS)[number], clock = WORKDAY, linky = LINKY) {
+async function setup(backend: (typeof BACKENDS)[number], clock = WORKDAY, linky = LINKY, net: Record<string, string> = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), "linky-puente-"));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
   const netLog = path.join(dir, "red.jsonl");
@@ -98,7 +99,7 @@ async function setup(backend: (typeof BACKENDS)[number], clock = WORKDAY, linky 
       ...base,
       forUser(u) {
         const ws = base.forUser(u);
-        Object.assign(ws.env, { NODE_OPTIONS: `--import=${GUARD}`, LINKY_TEST_NET_MAP: "{}", LINKY_TEST_NET_LOG: netLog });
+        Object.assign(ws.env, { NODE_OPTIONS: `--import=${GUARD}`, LINKY_TEST_NET_MAP: JSON.stringify(net), LINKY_TEST_NET_LOG: netLog });
         return ws;
       },
     }),
@@ -288,6 +289,50 @@ describe.each(BACKENDS)("puente de Google (%s)", (backend) => {
     await g.tick(ANA);
     expect((await g.state(ANA)).triggers).toBe(0);
     expect(await google(ana, true)).toMatchObject({ state: "disconnected" });
+    expect(browserUse()).toBe("");
+  });
+
+  it("con la principal por el puente y otra cuenta de otra empresa: sabe cuál es cuál, une sus reuniones y desconecta solo esa", async () => {
+    // La misma invitación de Outlook: el puente la trae como id importado y la dirección iCal, con su UID tal cual.
+    const OUTLOOK = "040000008200E00074C5B7101A82E008", OTRA = "ana@otra-empresa.example";
+    const bits = [...Buffer.from(OUTLOOK)].map((b) => b.toString(2).padStart(8, "0")).join("");
+    const importado = `_${(bits.match(/.{1,5}/g) ?? []).map((x) => "0123456789abcdefghijklmnopqrstuv"[parseInt(x.padEnd(5, "0"), 2)]).join("")}`;
+    const hora = (h: string) => `${HOY.replaceAll("-", "")}T${h}00`;
+    const evento = (uid: string, titulo: string, de: string, a: string) => ["BEGIN:VEVENT", `UID:${uid}`, `SUMMARY:${titulo}`, `DTSTART;TZID=America/Bogota:${hora(de)}`, `DTEND;TZID=America/Bogota:${hora(a)}`, "END:VEVENT"];
+    const cal = await startFakeCalendar({ key: "c".repeat(32), calendarId: OTRA, ics: ["BEGIN:VCALENDAR", ...evento(OUTLOOK, "Comité conjunto", "1400", "1430"), ...evento("propia@google.com", "Demo de la otra empresa", "1600", "1630"), "END:VCALENDAR"].join("\r\n") });
+    cleanup.push(() => cal.close());
+    const { a, g, admin, browserUse } = await setup(backend, WORKDAY, LINKY, { "https://calendar.google.com": cal.url });
+    await g.person({ email: ANA, events: [...EVENTS, { id: importado, summary: "Comité conjunto", start: { dateTime: at(HOY, "14:00") }, end: { dateTime: at(HOY, "14:30") } }], mail: MAIL });
+    const { browser: ana, user } = await addMember(a, admin, ANA, "Ana Pérez");
+    await connect(g, ana, ANA);
+    // La cuenta del puente es la principal: no se agrega como otra.
+    const propia = cal.address.replace(encodeURIComponent(OTRA), encodeURIComponent(ANA));
+    expect((await ana.req("POST", "/api/connectors/google/extra/calendar", { address: propia })).body.error).toContain("ya es tu cuenta principal");
+    expect((await ana.req("POST", "/api/connectors/google/extra/calendar", { address: cal.address })).body).toEqual({ ok: true, account: OTRA });
+    expect(await google(ana, true)).toMatchObject({ state: "connected", account: ANA, googleExtras: [{ email: OTRA, via: "ical", state: "connected" }] });
+
+    const row = (await a.store.userById(user.id))!;
+    const ctx = { user: row, store: a.store, conversationId: "c", ws: await wsOf(a, user.id), files: {}, memory: {}, history: { messages: [], previews: {} } } as unknown as ToolContext;
+    expect(JSON.parse((await runTool("google_status", {}, ctx)).text)).toMatchObject({
+      googleSession: true,
+      principal: { cuenta: ANA, conexion: "Puente de Linky", estado: "conectada" },
+      cuentasAdicionales: [{ cuenta: OTRA, lee: "solo Calendar", estado: "conectada" }],
+    });
+    // El asistente y el comando ven el mismo día: la reunión común, una vez.
+    for (const text of [(await runTool("calendar_day", { date: HOY }, ctx)).text, (await cli(ctx.ws, ["calendar", "day", "--date", HOY])).text]) {
+      const day = JSON.parse(text) as { cuentas: unknown[] };
+      expect(day.cuentas).toEqual([{ cuenta: ANA, principal: true, ok: true }, { cuenta: OTRA, ok: true }]);
+      expect(text.split("Comité conjunto")).toHaveLength(2);
+      expect(text).toContain("Demo de la otra empresa");
+    }
+    // De esa cuenta no hay correos, y se dice: no es lo mismo que no haber enviado ninguno.
+    expect(JSON.parse((await runTool("mail_day", { date: HOY }, ctx)).text)).toMatchObject({ total: 1, sinCorreos: [OTRA] });
+
+    expect((await runApproved("google_disconnect", { account: ANA }, ctx)).text).toMatch(/es tu cuenta principal/);
+    expect((await runApproved("google_disconnect", { account: OTRA }, ctx)).ok).toBe(true);
+    const after = await google(ana, true);
+    expect(after).toMatchObject({ state: "connected", account: ANA, googleBridge: true });
+    expect(after).not.toHaveProperty("googleExtras");
     expect(browserUse()).toBe("");
   });
 

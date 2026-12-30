@@ -73,7 +73,7 @@ const FILES_MS = 5 * 60_000, QUIET_FILES_MS = 30 * 60_000;
 /** Lo último leído de lo que se vigila: cada archivo y, de cada carpeta, lo que cambió hace poco. */
 export type FilesSeen = { at: number; archivos: Map<string, DriveFile | { error: string }>; carpetas: Map<string, DriveFile[] | { error: string }> };
 /** Comandos que leen Calendar o Gmail. */
-const READERS = new Set(["day", "calendar", "mail", "alerts", "doctor", "azure"]);
+const READERS = new Set(["day", "calendar", "mail", "alerts", "doctor", "azure", "google"]);
 
 type Task = { id: string; tipo: string } & Record<string, unknown>;
 export type Reply = { tareas: Task[]; espera?: number; pausa?: number };
@@ -518,8 +518,8 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
     const days = range(addDays(date, -7 * weeks), date);
     const needs = [...(cmd !== "mail" ? [`cal|${date}`] : []), ...(cmd === "mail" || args.includes("--mail") ? [`mail|${date}`] : [])];
     const stale = isStale(row.seenAt);
-    // Un día que Google aún no ha traído se pide y se espera la siguiente vuelta. Los diagnósticos no esperan.
-    if (answers(row) && cmd !== "doctor" && cmd !== "alerts") {
+    // Un día que Google aún no ha traído se pide y se espera la siguiente vuelta. Los diagnósticos y las cuentas no esperan.
+    if (answers(row) && cmd !== "doctor" && cmd !== "alerts" && cmd !== "google") {
       const missing = async () => {
         const [c, m] = await Promise.all([store.googleDaysRead(user.id, "calendario"), store.googleDaysRead(user.id, "correo")]);
         return needs.filter((n) => !(n.startsWith("cal|") ? c.has(n.slice(4)) : m.has(n.slice(5))) && !row.body.problemas.includes(n.startsWith("cal|") ? "Calendar" : "Gmail"));

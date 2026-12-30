@@ -12,6 +12,8 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { MSG } from "../shared/messages.js";
 import type { SecretAccessEntry } from "../shared/protocol.js";
 import { mapConnector } from "../server/linky/connectors.js";
+import { askReason } from "../server/linky/permissions.js";
+import { buildToolSet, cardFor, pairsOf, runApproved, runTool, type ToolContext } from "../server/linky/tools.js";
 import { cli } from "../server/linky/workspace.js";
 import { toolsFrom } from "../server/incorporacion.js";
 import { attachSecretAccessLog, startSecretAccessLog, stopSecretAccessLog } from "../server/security/secretAccess.js";
@@ -153,6 +155,43 @@ describe.each(BACKENDS)("servidor del área (%s)", (backend) => {
     expect(JSON.stringify(secrets)).not.toContain(OTRA);
     for (const f of walk(a.t.dir)) expect(readFileSync(f).includes(key), f).toBe(false);
     expect(blocked()).toEqual([]);
+  }, 180_000);
+});
+
+describe("el asistente con varias cuentas", () => {
+  it("sabe cuál es la principal y cuál la adicional, y desconecta solo la que se pide, con su tarjeta", async () => {
+    const { a, person, user, cal } = await setup("sqlite");
+    await oauth(person);
+    await person.req("POST", "/api/connectors/google/extra/calendar", { address: cal.address });
+    const cambios: string[] = [];
+    const row = (await a.store.userById(user.id))!;
+    const ctx: ToolContext = { user: row, store: a.store, conversationId: "c", ws: a.workspaces.forUser(row), files: {} as never, memory: {} as never, history: { messages: [], previews: {} }, connectorChanged: (id) => void cambios.push(id) };
+
+    const status = await runTool("google_status", {}, ctx);
+    expect(status.ok, status.text).toBe(true);
+    expect(JSON.parse(status.text)).toMatchObject({ principal: { cuenta: MAIL, estado: "conectada" }, cuentasAdicionales: [{ cuenta: OTRA, lee: "solo Calendar", estado: "conectada" }] });
+    // La reunión que está en las dos, una vez y con sus dos cuentas.
+    const day = JSON.parse((await runTool("calendar_day", { date: DAY }, ctx)).text) as { cuentas: unknown[] };
+    expect(day.cuentas).toEqual([{ cuenta: MAIL, principal: true, ok: true }, { cuenta: OTRA, ok: true }]);
+    expect(JSON.stringify(day).split("Comité de datos")).toHaveLength(2);
+
+    // Desconectar no se ejecuta solo: corta el turno y espera a la persona, también en Acceso total. «approved» no se le ofrece.
+    const def = buildToolSet(ctx).google_disconnect as { execute?: unknown; inputSchema: { jsonSchema: unknown } };
+    expect(def.execute).toBeUndefined();
+    expect(JSON.stringify(def.inputSchema.jsonSchema)).not.toContain("approved");
+    expect(pairsOf("google_status")).toContain("google_disconnect");
+    expect((await runTool("google_disconnect", { account: OTRA, approved: true }, ctx)).ok).toBe(false);
+    for (const mode of ["normal", "total"] as const) expect(await askReason(mode, "google_disconnect", ctx.history, (await cardFor("google_disconnect", ctx, { account: OTRA })).backing)).toMatch(/Borra la conexión/);
+    // La principal u otro correo: la tarjeta dice por qué no y cuáles hay.
+    expect((await cardFor("google_disconnect", ctx, { account: MAIL })).blocked).toContain(OTRA);
+    expect((await runApproved("google_disconnect", { account: MAIL }, ctx)).text).toMatch(/es tu cuenta principal.*Conectores/);
+    expect(await estado(person)).toMatchObject({ account: MAIL, googleExtras: [{ email: OTRA }] });
+
+    expect((await cardFor("google_disconnect", ctx, { account: OTRA.toUpperCase() })).summary.join(" ")).toContain(`deja de leer ${OTRA} (solo Calendar)`);
+    const done = await runApproved("google_disconnect", { account: OTRA }, ctx);
+    expect(done.ok, done.text).toBe(true);
+    expect(cambios).toContain("google");
+    expect(JSON.parse((await runTool("google_status", {}, ctx)).text)).toMatchObject({ principal: { cuenta: MAIL, estado: "conectada" }, cuentasAdicionales: [] });
   }, 180_000);
 });
 

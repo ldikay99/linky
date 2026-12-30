@@ -8,8 +8,8 @@ import { openSharedBrowser, sharedBrowserProfileDir } from "../browser/shared.js
 import { waitForLogin } from "../browser/launch.js";
 import { forgetGoogleSession, rememberGoogleSession } from "../browser/googleState.js";
 import { googleAccount, hasGoogleSession } from "../chat/browser.js";
-import { accountEmail, extraFailure, extraFix, loadGoogleExtras } from "../google/accounts.js";
-import { assertNewExtra, connectExtraOAuth, disconnectExtra, EXTRA_READS, keepExtra, probeExtra, promoteExtra } from "../google/extras.js";
+import { accountEmail, loadGoogleExtras } from "../google/accounts.js";
+import { assertNewExtra, connectExtraOAuth, disconnectExtra, EXTRA_READS, keepExtra, promoteExtra } from "../google/extras.js";
 import type { Argv } from "./args.js";
 import { connectGoogle, disconnectGoogle, GOOGLE_CODE_INPUT_ENV, googleClient, saveGoogleAccount } from "../google/oauth.js";
 import { openSecretStore } from "../security/secretStore.js";
@@ -75,22 +75,6 @@ async function loginExtra(email: string, a: Argv, dataDir?: string): Promise<voi
   printJson({ ok: true, googleSession: true, cuenta: email, adicional: true, lee: `${EXTRA_READS.navegador}, solo lectura`, ...(who ? {} : { aviso: "Google no dijo con qué cuenta entraste: comprueba que sea la correcta." }) });
 }
 
-/** Cada cuenta adicional con lo que se lee de ella y si funciona. */
-async function extrasStatus(dataDir?: string) {
-  const extras = await loadGoogleExtras(dataDir);
-  if (!extras.length) return {};
-  const store = await openSecretStore();
-  return {
-    cuentasAdicionales: await Promise.all(
-      extras.map(async (x) => ({
-        cuenta: x.email,
-        lee: EXTRA_READS[x.via],
-        estado: await probeExtra(store, x, { dataDir, browser: true }).then((ok) => (ok ? "ok" : `sin sesión: ${extraFix(x)}`), (e: unknown) => extraFailure(x, e).motivo),
-      })),
-    ),
-  };
-}
-
 export async function runGoogleCommand(sub: string | undefined, a: Argv, dataDir?: string): Promise<void> {
   // Con --account es siempre esa cuenta adicional: sin un correo válido falla, nunca cae en la principal.
   if (a.has("--account") && (sub === "disconnect" || sub === "logout")) {
@@ -124,12 +108,8 @@ export async function runGoogleCommand(sub: string | undefined, a: Argv, dataDir
   }
 
   if (sub === "status") {
-    const ctx = await openSharedBrowser({ headless: true, dataDir });
-    try {
-      printJson({ googleSession: await hasGoogleSession(ctx), ...(await extrasStatus(dataDir)) });
-    } finally {
-      await ctx.close().catch(() => undefined);
-    }
+    // Dinámico: el diagnóstico trae medio Linky y los demás subcomandos no lo necesitan.
+    printJson(await (await import("./googleStatus.js")).googleStatus(dataDir));
     return;
   }
 
@@ -167,7 +147,7 @@ export async function runGoogleCommand(sub: string | undefined, a: Argv, dataDir
   disconnect  quita el permiso de la cuenta conectada así
   login    navegador visible: inicias sesión en Google una vez (Chat, Calendar y Ripor con Google)
   logout   cierra e invalida la sesión de Google del perfil de Linky (rotación)
-  status   ¿hay sesión de Google en el perfil de Linky?, y cada cuenta adicional con su estado
+  status   tus cuentas de Google: la principal y las adicionales, qué se lee de cada una, su estado y cómo arreglarla
 
 Cuentas adicionales (otra empresa, la personal): solo lectura de Calendar y Gmail, cada una con su sesión aparte. Ripor, Chat y
 toda escritura siguen con la principal.

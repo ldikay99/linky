@@ -142,7 +142,7 @@ describe("uso del asistente desde la interfaz (navegador sin ventana)", () => {
     await page.locator("button.user-btn").click();
     await page.getByRole("menuitem", { name: "Uso del asistente" }).click();
     const mine = page.getByRole("dialog", { name: "Uso del asistente" });
-    await mine.getByText(/de 3\.000\.000 tokens/).waitFor();
+    await mine.getByText(/de 20\.000\.000 tokens/).waitFor();
     expect(await mine.innerText()).toMatch(/No se guarda lo que escribiste/);
     await shot(page, "uso-propio");
 

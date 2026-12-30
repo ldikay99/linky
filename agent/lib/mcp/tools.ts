@@ -583,7 +583,28 @@ const DEFINITIONS: ToolDef[] = [
   { name: "dev_add", description: "Vincula un repo de Azure como evidencia (id, proyecto/nombre o nombre). Solo si la persona lo pidió.", properties: { repo: str("Id, proyecto/nombre o nombre del repo.") }, required: ["repo"], toArgs: (p) => build(["dev", "add"], p, { repo: "repo" }) },
 
   { name: "chat_status", description: "Chat de reporte configurado y sus plantillas (opcional: solo si el área reporta en Google Chat).", properties: {}, toArgs: () => ["chat", "status"] },
-  { name: "google_status", description: "¿Hay sesión de Google en el navegador de Linky? (Calendar, Gmail, Chat y Ripor con Google). 'cuentasAdicionales': las otras cuentas, de solo lectura, con su estado.", properties: {}, browser: true, toArgs: () => ["google", "status"] },
+  {
+    name: "google_status",
+    description:
+      "Las cuentas de Google de la persona: cuál es la principal y cuáles son adicionales o complementarias (de otra empresa, la personal), qué se lee de cada una, si funciona y cómo conectarla de nuevo ('arreglo'). " +
+      "La principal es la que usan Ripor, Google Chat, Drive, las hojas y todo lo que se escribe; de las adicionales solo se lee.",
+    properties: {},
+    browser: true,
+    toArgs: () => ["google", "status"],
+  },
+  {
+    name: "google_disconnect",
+    description:
+      "Desconecta (desvincula, quita) UNA cuenta de Google adicional: Linky deja de leerla y borra su conexión; la principal y las demás siguen igual. Solo si la persona lo pidió. " +
+      "Las conectadas salen en google_status. La principal no se desconecta aquí.",
+    properties: { account: str("Correo de la cuenta adicional."), approved: bool("true solo si la persona pidió desconectar esa cuenta.") },
+    required: ["account"],
+    browser: true,
+    toArgs: (p) => {
+      if (p.approved !== true) throw new Error("Desconectar borra la conexión de esa cuenta: confirma con la persona cuál es y llama de nuevo con approved=true.");
+      return build(["google", "disconnect"], { account: String(p.account ?? "").trim() || "sin correo" }, { account: "account" });
+    },
+  },
   { name: "chat_read", description: "Últimos mensajes del chat de reporte configurado.", properties: { limit: num("Cantidad (por defecto 15).") }, browser: true, toArgs: (p) => build(["chat", "read"], p, { limit: "limit" }) },
   {
     name: "chat_draft",

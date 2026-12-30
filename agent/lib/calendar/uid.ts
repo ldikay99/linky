@@ -21,12 +21,13 @@ function importedUid(id: string): string | null {
 
 /**
  * El mismo identificador venga de donde venga: el UID de la exportación o del iCal (`abc@google.com`), el id de la API y del puente
- * (`abc`, con la fecha de la ocurrencia si se repite) o el de un evento importado.
+ * (`abc`, con la fecha de la ocurrencia si se repite) o el de un evento importado. El UID de Outlook y Teams no lleva «@»: se completa
+ * igual cuando llega tal cual (iCal, API) que cuando sale del id importado (puente, vista del día).
  */
 export function eventUid(id: string): string {
   const base = id.replace(/_\d{8}(T\d{6}Z)?$/, "");
-  const uid = base.includes("@") ? base : ((base.startsWith("_") ? importedUid(base) : null) ?? `${base}@google.com`);
-  return uid.toLowerCase();
+  const uid = (!base.includes("@") && base.startsWith("_") ? importedUid(base) : null) ?? base;
+  return (uid.includes("@") ? uid : `${uid}@google.com`).toLowerCase();
 }
 
 /** Id del evento en la vista del día: base64 de «id correo». */

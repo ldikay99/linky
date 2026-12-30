@@ -61,8 +61,10 @@ const { connectExtraOAuth } = await import("../agent/lib/google/extras.js");
 const { loadIcalAddress } = await import("../agent/lib/calendar/ical.js");
 const { loadGoogleAccount, saveGoogleAccount } = await import("../agent/lib/google/oauth.js");
 const { mailDay } = await import("../agent/lib/mail/accounts.js");
+const { mergePatExpiries } = await import("../agent/lib/cli/patMailCmd.js");
 const { openSharedBrowser, sharedBrowserProfileDir } = await import("../agent/lib/browser/shared.js");
 const { openSecretStore } = await import("../agent/lib/security/secretStore.js");
+const { TOOLS } = await import("../agent/lib/mcp/tools.js");
 const { argvHelpers } = await import("../agent/lib/cli/args.js");
 type CalendarDay = Awaited<ReturnType<typeof readCalendarDay>>;
 
@@ -183,10 +185,61 @@ describe("una sola cuenta: nada cambia", () => {
     expect(existsSync(path.join(dir, "google-cuentas.json"))).toBe(false);
   });
 
-  it("`google status` responde lo mismo que antes", async () => {
+  it("`google status` dice cuál es la principal y que no hay otras", async () => {
     perfiles.set("linky", { cuenta: PRINCIPAL });
     await runGoogleCommand("status", argv("google", "status"), dir);
-    expect(json()).toEqual({ googleSession: true });
+    expect(json()).toMatchObject({ googleSession: true, principal: { cuenta: PRINCIPAL, lee: "Calendar y Gmail", estado: "conectada" }, cuentasAdicionales: [] });
+  });
+});
+
+describe("`google status`: cuál es la principal, cuáles las adicionales y cómo se arregla cada una", () => {
+  const estado = async () => (await runGoogleCommand("status", argv("google", "status"), dir), json());
+
+  it("cada cuenta con lo que se lee de ella; la que venció trae su arreglo y las demás no cambian", async () => {
+    perfiles.set("linky", { cuenta: PRINCIPAL });
+    await conectarNavegador(OTRA);
+    await conectarIcal(TERCERA, CLAVE, [DEMO]);
+    salida.length = 0;
+    perfiles.get(perfilDe(dir, OTRA))!.cuenta = null;
+    const s = await estado();
+    expect(s.principal).toMatchObject({ cuenta: PRINCIPAL, estado: "conectada" });
+    expect(s.cuentasAdicionales).toMatchObject([
+      { cuenta: OTRA, lee: "Calendar y Gmail", estado: "hay que volver a conectarla", arreglo: `npm run linky -- google login --account ${OTRA}` },
+      { cuenta: TERCERA, lee: "solo Calendar", estado: "conectada" },
+    ]);
+    expect(s.cuentasAdicionales[1]).not.toHaveProperty("arreglo");
+  });
+
+  it("donde no se puede abrir un navegador responde igual, y en la web el arreglo es un lugar de la pantalla", async () => {
+    vi.stubEnv("LINKY_NO_BROWSER", "1");
+    vi.stubEnv("LINKY_SECRET_ACTOR", "web");
+    expect(await estado()).toMatchObject({ googleSession: false, principal: null, cuentasAdicionales: [], arreglo: expect.stringContaining("Conectores › Google") });
+    // La principal, solo con su dirección iCal; la otra, también.
+    red[direccion(PRINCIPAL, CLAVE)] = () => new Response(ics([SEGUIMIENTO]));
+    vi.stubEnv("LINKY_CALENDAR_ICAL_INPUT", direccion(PRINCIPAL, CLAVE));
+    await runCalendarCommand("connect", argv("calendar", "connect"), dir);
+    await conectarIcal(OTRA, CLAVE_2, [DEMO]);
+    salida.length = 0;
+    red[direccion(OTRA, CLAVE_2)] = () => new Response("", { status: 404 });
+    const s = await estado();
+    expect(s).toMatchObject({ principal: { cuenta: PRINCIPAL, lee: "solo Calendar", estado: "conectada" }, cuentasAdicionales: [{ cuenta: OTRA, estado: "hay que volver a conectarla", arreglo: expect.stringContaining("Conectores › Google") }] });
+    expect(JSON.stringify(s)).not.toContain("npm run");
+    expect(abiertos).toEqual([]);
+  });
+
+  it("la principal no se desconecta como si fuera adicional, y dice dónde se hace", async () => {
+    perfiles.set("linky", { cuenta: PRINCIPAL });
+    await estado();
+    await expect(runGoogleCommand("disconnect", argv("google", "disconnect", "--account", PRINCIPAL), dir)).rejects.toThrow(/es tu cuenta principal.*google logout/);
+    expect(perfiles.get("linky")!.cuenta).toBe(PRINCIPAL);
+  });
+
+  it("por MCP, desconectar exige el sí de la persona y el correo", () => {
+    const def = TOOLS.find((t) => t.name === "google_disconnect")!;
+    expect(() => def.toArgs({ account: OTRA })).toThrow(/confirma con la persona/);
+    expect(def.toArgs({ account: OTRA, approved: true })).toEqual(["google", "disconnect", `--account=${OTRA}`]);
+    // Sin correo nunca cae en la principal.
+    expect(def.toArgs({ account: " ", approved: true }).join(" ")).toContain("--account=");
   });
 });
 
@@ -457,6 +510,21 @@ describe("«Continuar con Google» (sin navegador)", () => {
   });
 });
 
+describe("vencimiento del token de Azure", () => {
+  const correo = (organization: string, expiresOn: string, receivedOn: string, kind: "added" | "nearing" = "added") => ({ kind, organization, expiresOn, receivedOn });
+
+  it("si las dos cuentas tienen token en la misma organización, vale el de la principal aunque el otro sea más reciente", () => {
+    const r = mergePatExpiries([correo("Acme", "2027-03-01", "2026-12-01")], [correo("acme", "2027-06-20", "2026-12-20"), correo("acme", "2026-12-30", "2026-12-23", "nearing")]);
+    expect(r.latestAdded.get("acme")?.expiresOn).toBe("2027-03-01");
+    expect(r.nearing).toEqual([]);
+  });
+
+  it("de una organización que solo está en la otra cuenta, sale de ahí", () => {
+    const r = mergePatExpiries([correo("Acme", "2027-03-01", "2026-12-01")], [correo("Beta", "2027-06-20", "2026-12-20")]);
+    expect(r.latestAdded.get("beta")?.expiresOn).toBe("2027-06-20");
+  });
+});
+
 describe("lo que solo usa la principal", () => {
   it("Ripor, Chat y cualquier otro uso del navegador abren el perfil de siempre, aunque haya cuentas adicionales", async () => {
     perfiles.set("linky", { cuenta: PRINCIPAL });
@@ -492,6 +560,30 @@ describe("el mismo evento, venga de donde venga", () => {
     expect(chipUid(Buffer.from(`${id}_20261125T140000Z ${OTRA}`).toString("base64"))).toBe(`${id}@google.com`);
     expect(chipUid("no-es-un-id")).toBeUndefined();
     expect(eventUid("ABC@outlook.example.com")).toBe("abc@outlook.example.com");
+  });
+
+  // El UID de Outlook y Teams no lleva «@»: por iCal llega tal cual y por el puente o la vista del día, como id importado.
+  const OUTLOOK = "040000008200E00074C5B7101A82E00800000000D0A1B2C3D4E5DB01000000000000000010000000A1B2C3D4E5F60718293A4B5C6D7E8F90";
+  const importado = (uid: string) => {
+    const bits = [...Buffer.from(uid)].map((b) => b.toString(2).padStart(8, "0")).join("");
+    return `_${(bits.match(/.{1,5}/g) ?? []).map((x) => "0123456789abcdefghijklmnopqrstuv"[parseInt(x.padEnd(5, "0"), 2)]).join("")}`;
+  };
+
+  it("una invitación de Outlook o Teams da el mismo identificador tal cual, importada y como ocurrencia de una serie", () => {
+    const id = importado(OUTLOOK);
+    expect(id).toMatch(/^_60q30c1g60o30e1i60o4ac1g60rj8gpl88rj2c1h/);
+    for (const x of [OUTLOOK, id, `${id}_20261125T140000Z`]) expect(eventUid(x), x).toBe(`${OUTLOOK.toLowerCase()}@google.com`);
+    expect(chipUid(Buffer.from(`${id} ${OTRA}`).toString("base64"))).toBe(`${OUTLOOK.toLowerCase()}@google.com`);
+    expect(eventUid(importado("ABC@outlook.example.com"))).toBe("abc@outlook.example.com");
+  });
+
+  it("la reunión de Outlook que está en la principal (puente) y en la adicional (iCal) cuenta una vez", () => {
+    const dia = (uid: string): CalendarDay => ({
+      dateYmd: DIA, timeZone: "America/Bogota", holidays: [], calendars: [],
+      events: [{ title: "Comité", start: "09:00", end: "10:00", allDay: false, minutes: 60, recurring: false, attachments: [], links: [], attendees: 0, calendar: "", reunion: true, ref: { uid: eventUid(uid), at: Date.parse(`${DIA}T14:00:00Z`) } }],
+    });
+    const m = mergeCalendarDays(dia(importado(OUTLOOK)), [{ cuenta: OTRA, day: dia(OUTLOOK) }], [], PRINCIPAL);
+    expect(m.events.map((e) => [e.title, e.minutes, e.cuentas])).toEqual([["Comité", 60, [PRINCIPAL, OTRA]]]);
   });
 
   it("sin identificador (vista del día) solo coincide con igual título y horario", () => {

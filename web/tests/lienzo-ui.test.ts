@@ -195,7 +195,7 @@ describe("editor de automatizaciones en el lienzo (navegador sin ventana)", () =
     // 4. Qué puede cada rol: una página, y al volver el borrador sigue ahí.
     await panel.getByRole("button", { name: "Qué puede cada rol" }).click();
     const roles = lead.getByRole("main", { name: "Qué puede cada rol" });
-    expect(await roles.getByRole("row", { name: /Crear, clonar y cerrar HU/ }).innerText()).toMatch(/No: se lo pide al líder/);
+    expect(await roles.getByRole("row", { name: /Cerrar HU; crear el sprint/ }).innerText()).toMatch(/No: se lo pide al líder/);
     expect(path(lead)).toBe("/automatizaciones/roles");
     expect(await lead.getByRole("dialog").count()).toBe(0);
     await both(lead, "05-que-puede-cada-rol", false);

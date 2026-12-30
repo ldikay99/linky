@@ -10,9 +10,11 @@ import { randomUUID } from "node:crypto";
 import { jsonSchema, tool, type ToolSet } from "ai";
 import { DEFAULT_SAFE_INTENTS, rejectCloseIntents } from "../../../agent/lib/azure/states.js";
 import { errorOutput } from "../../../agent/lib/cli/output.js";
+import { loadGoogleExtras } from "../../../agent/lib/google/accounts.js";
+import { EXTRA_READS } from "../../../agent/lib/google/extras.js";
 import { TOOLS, jsonSchema as linkySchema, type ToolDef } from "../../../agent/lib/mcp/tools.js";
 import { evidenceType } from "../../shared/evidence.js";
-import type { ApprovalCard } from "../../shared/protocol.js";
+import type { ApprovalCard, ConnectorId } from "../../shared/protocol.js";
 import { Schemas, firstError } from "../../shared/schemas.js";
 import { TEAM_TOOLS, asksLeader, roleCan, type Role } from "../../shared/roles.js";
 import { expected, isExpected } from "../errors.js";
@@ -45,6 +47,9 @@ const HU_SET = "hu_permiso_cambiar";
 const HU_SET_ONLY =
   "Activar o quitar «Puedo crear HU» lleva su tarjeta: es hu_permiso_cambiar, y solo si la persona lo pidió. Si vienes de un bloqueo que dice que las HU las crea el líder, ofrécele las dos salidas (pedírsela a su líder o activar «Puedo crear HU» en ese proyecto) y espera su respuesta.";
 
+/** Desconectar una cuenta de Google adicional borra su conexión: siempre con su tarjeta. */
+const EXTRA_OFF = "google_disconnect";
+
 export const LABELS: Record<string, string> = {
   linky_welcome: "Bienvenida",
   linky_doctor: "Revisando conexiones",
@@ -71,7 +76,8 @@ export const LABELS: Record<string, string> = {
   ripor_check: "Comprobando el reporte de Ripor",
   ripor_gate: "Comprobando el reporte de Ripor",
   chat_status: "Revisando Google Chat",
-  google_status: "Revisando tu cuenta de Google",
+  google_status: "Revisando tus cuentas de Google",
+  google_disconnect: "Desconectando una cuenta de Google",
   azure_projects: "Leyendo tus proyectos de Azure",
   azure_activity: "Leyendo tu actividad en Azure",
   azure_hus: "Buscando HU abiertas",
@@ -152,6 +158,7 @@ export const APPROVALS: Record<string, { previews: string[]; title: string }> = 
   [SHEET_APPLY]: { previews: [SHEET_PREVIEW], title: "Escribir en la hoja de cálculo" },
   // Cambia lo que Linky la deja hacer en Azure: con su tarjeta, nunca por decisión del asistente.
   [HU_SET]: { previews: [], title: "Cambiar «Puedo crear HU»" },
+  [EXTRA_OFF]: { previews: [], title: "Desconectar una cuenta de Google" },
   // Sin vista previa aparte: la tarjeta sale de los datos de la propia llamada (workTools.ts).
   ...Object.fromEntries(Object.entries(WORK_APPROVALS).map(([name, title]) => [name, { previews: [], title }])),
   ...Object.fromEntries(Object.entries(GOOGLE_APPROVALS).map(([name, title]) => [name, { previews: [], title }])),
@@ -189,6 +196,8 @@ export type ToolContext = {
   evidenceUsed?: Set<string>;
   /** Entrega a la conversación la tarjeta de un documento recién creado (ver documents/). */
   deliver?: (d: Delivered) => void;
+  /** Un conector cambió desde el chat: se vuelve a leer para que Conectores y el asistente digan lo de ahora. */
+  connectorChanged?: (id: ConnectorId) => void;
   /** Retira un permiso pendiente de esta conversación (no escribe nada). false: no existe o ya se resolvió. */
   withdraw?: (approvalId: string) => Promise<boolean>;
 };
@@ -228,7 +237,7 @@ const WEB_EXTRA_ARGS: Record<string, string[]> = { linky_alerts: ["--no-browser"
  * Herramientas que usan el navegador de principio a fin: van de a una por persona. Las demás que lo necesitan para una
  * parte (Calendar dentro del día, renovar Ripor) no esperan aquí: el núcleo da el turno del navegador solo a esa parte.
  */
-const WHOLE_BROWSER = new Set(["chat_read", "chat_send", "chat_reconcile", "mail_day", "calendar_download", "google_status"]);
+const WHOLE_BROWSER = new Set(["chat_read", "chat_send", "chat_reconcile", "mail_day", "calendar_download", "google_status", EXTRA_OFF]);
 
 async function runDef(def: ToolDef, input: Record<string, unknown>, ctx: ToolContext, more: string[] = []): Promise<ToolOutcome> {
   const extra = [...(WEB_EXTRA_ARGS[def.name] ?? []), ...more];
@@ -540,13 +549,23 @@ export function approvalCard(name: string, history: StoredHistory, input: Record
 
 /** La tarjeta de cualquier escritura que pide el modelo. */
 export const cardFor = async (name: string, ctx: ToolContext, input: Record<string, unknown>): Promise<ApprovalRequest> =>
-  name === HU_SET ? huSetCard(ctx, input) : WORK_APPROVALS[name] ? workCard(name, input, ctx) : GOOGLE_APPROVALS[name] ? googleCard(name, input, ctx) : approvalCard(name, ctx.history, input);
+  name === HU_SET ? huSetCard(ctx, input) : name === EXTRA_OFF ? extraOffCard(ctx, input) : WORK_APPROVALS[name] ? workCard(name, input, ctx) : GOOGLE_APPROVALS[name] ? googleCard(name, input, ctx) : approvalCard(name, ctx.history, input);
 
 /** Dónde se activa o se quita «Puedo crear HU»: el proyecto y la organización que dijo (sin ellos, los de su perfil). */
 const huPlace = (input: Record<string, unknown>) => ({
   org: typeof input.org === "string" && /^https:\/\//.test(input.org) ? input.org : undefined,
   proyecto: typeof input.project === "string" && input.project.trim() ? input.project.trim().slice(0, 200) : undefined,
 });
+
+/** La tarjeta de desconectar una cuenta de Google adicional: dice cuál y qué deja de leerse. Se pregunta en cualquier modo. */
+async function extraOffCard(ctx: ToolContext, input: Record<string, unknown>): Promise<ApprovalRequest> {
+  const email = String(input.account ?? "").trim().toLowerCase();
+  const extras = await loadGoogleExtras(ctx.ws.linkyDir);
+  const x = extras.find((a) => a.email === email);
+  const base = { title: APPROVALS[EXTRA_OFF].title, key: `${EXTRA_OFF}:${email}`, backing: { ask: "Borra la conexión de esa cuenta.", always: true } };
+  if (!x) return { ...base, summary: [], blocked: extras.length ? `${email || "Ese correo"} no es una cuenta adicional. Conectadas: ${extras.map((a) => a.email).join(", ")}. La principal se desconecta en Conectores › Google.` : "No hay cuentas de Google adicionales conectadas. La principal se desconecta en Conectores › Google." };
+  return { ...base, target: x.email, summary: [`Linky deja de leer ${x.email} (${EXTRA_READS[x.via]}) y borra su conexión.`, "La cuenta principal y las demás siguen igual."] };
+}
 
 /** La tarjeta de activar o quitar «Puedo crear HU». Activarlo se pregunta siempre, en cualquier modo de permiso. */
 async function huSetCard(ctx: ToolContext, input: Record<string, unknown>): Promise<ApprovalRequest> {
@@ -590,6 +609,11 @@ async function writeApproved(name: string, approval: Record<string, unknown>, tu
     const place = huPlace(approval);
     const r = approval.action === "quitar" ? await deactivateHu(ctx.store, ctx.user, ctx.user, place) : await activateHu(ctx.store, ctx.ws, ctx.user, ctx.user, place);
     return { ok: r.estado !== "no" || approval.action === "quitar", text: JSON.stringify({ estado: r.estado, mensaje: r.mensaje, ...(r.comprobacion ? { comprobacion: r.comprobacion } : {}), proyectos: r.proyectos.map(({ org, proyecto, estado }) => ({ org, proyecto, estado })) }) };
+  }
+  if (name === EXTRA_OFF) {
+    const r = await runDef(BY_NAME.get(EXTRA_OFF)!, { account: approval.account, approved: true }, ctx);
+    ctx.connectorChanged?.("google");
+    return r;
   }
   if (WORK_APPROVALS[name]) return workToolAllowed(name, ctx.work, Boolean(ctx.requests)) ? applyWork(name, approval, ctx) : { ok: false, text: "Esta herramienta no está disponible aquí." };
   if (GOOGLE_APPROVALS[name]) return googleToolAllowed(name, ctx.work) ? applyGoogle(name, approval, ctx) : { ok: false, text: "Esta herramienta no está disponible aquí." };
@@ -869,6 +893,7 @@ const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<strin
   },
 ];
 
+const GOOGLE_ACCOUNT_PAIRS: Record<string, string[]> = { [EXTRA_OFF]: ["google_status"], google_status: [EXTRA_OFF] };
 const REQUEST_TOOLS = new Set(["lider_pedir", "lider_elegir", "solicitudes", "solicitud_responder"]);
 /** Leer «Puedo crear HU» y cambiarlo van juntos, y con pedírsela al líder (las dos salidas de un bloqueo). */
 const HU_PAIRS: Record<string, string[]> = { azure_hu_permission: [HU_SET, "lider_pedir"], [HU_SET]: ["azure_hu_permission", "lider_pedir"] };
@@ -886,7 +911,7 @@ export const toolDocs = (set: ToolSet): ToolDoc[] => Object.entries(set).map(([n
 /** Las que van juntas: la vista previa, la que pide el permiso y la que concilia un resultado incierto. */
 export function pairsOf(name: string): string[] {
   const writes = APPROVALS[name] ? [name] : Object.keys(APPROVALS).filter((a) => APPROVALS[a].previews.includes(name));
-  return [...(APPROVALS[name]?.previews ?? []), ...writes, ...writes.map((w) => w.replace(/_(apply|send)$/, "_reconcile")).filter((r) => !writes.includes(r)), ...(WORK_PAIRS[name] ?? []), ...(HU_PAIRS[name] ?? []), ...(GOOGLE_PAIRS[name] ?? [])];
+  return [...(APPROVALS[name]?.previews ?? []), ...writes, ...writes.map((w) => w.replace(/_(apply|send)$/, "_reconcile")).filter((r) => !writes.includes(r)), ...(WORK_PAIRS[name] ?? []), ...(HU_PAIRS[name] ?? []), ...(GOOGLE_ACCOUNT_PAIRS[name] ?? []), ...(GOOGLE_PAIRS[name] ?? [])];
 }
 
 /** Set de herramientas para el modelo. Las de aprobación no tienen execute: cortan el turno y esperan a la persona. */

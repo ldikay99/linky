@@ -49,6 +49,9 @@ export function toolResults(prompt: Prompt): Result[] {
     .map((p) => ({ name: p.toolName, denied: p.output.type === "execution-denied", text: (typeof p.output.value === "string" ? p.output.value : JSON.stringify(p.output.value ?? "")).replace(MARK, "") }));
 }
 
+/** La vista previa de Ripor trae, después del JSON, qué sigue para el asistente. */
+const jsonOf = (t: string) => t.slice(0, t.lastIndexOf("}") + 1);
+
 const finish = (reason: "stop" | "tool-calls") => ({ type: "finish", finishReason: { unified: reason, raw: reason }, usage });
 let callN = 0;
 const text = (t: string) => [{ type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta: t }, { type: "text-end", id: "t" }];
@@ -75,7 +78,7 @@ function assistant(prompt: Prompt): unknown[] {
   if (!last("ripor_preview")) return call("ripor_preview", { date, auto: true }, "Horas registradas en Azure. Preparo Ripor. ");
   const riporApply = last("ripor_apply");
   if (!riporApply) {
-    const p = JSON.parse(last("ripor_preview")!.text) as { snapshotHash: string; blockers: string[] };
+    const p = JSON.parse(jsonOf(last("ripor_preview")!.text)) as { snapshotHash: string; blockers: string[] };
     if (p.blockers.length) return say(`Ripor no se puede registrar: ${p.blockers.join("; ")}`);
     return call("ripor_apply", { snapshot: p.snapshotHash });
   }

@@ -180,7 +180,7 @@ describe("real-observation deterministic gates (no mock or browser needed)", () 
     expect(decision.ok).toBe(false);
     expect(decision.preview.blockers.some(b => /Complete dated UI/.test(b))).toBe(true);
     expect(decision.preview.blockers.some(b => /Task not observed/.test(b))).toBe(true);
-    expect(decision.preview.blockers.some(b => /Excede/.test(b))).toBe(true);
+    expect(decision.preview.blockers.some(b => /Ripor recibe hasta/.test(b))).toBe(true);
     expect(decision.errors.some(e => /snapshotHash/.test(e))).toBe(true);
   });
 });

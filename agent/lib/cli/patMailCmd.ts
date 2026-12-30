@@ -5,19 +5,30 @@ import { loadAzureOrgs, orgKey, registerAzureOrg } from "../azure/orgs.js";
 import { parsePatMail, patExpiriesByOrg, type PatMail } from "../azure/patMail.js";
 import { mailSearch, mailWarnings } from "../mail/accounts.js";
 
-export async function readPatMails(dataDir?: string, opts?: { days?: number; max?: number }): Promise<{ mails: PatMail[]; avisos: string[] }> {
-  const { messages, fallas } = await mailSearch({
+type PatExpiries = ReturnType<typeof patExpiriesByOrg>;
+
+/**
+ * Una organización con correos en la cuenta principal se lee solo de ahí: la otra cuenta puede tener su propio token en la misma, con
+ * otra fecha. De las adicionales sale lo de las organizaciones que la principal no tiene.
+ */
+export function mergePatExpiries(principal: PatMail[], adicionales: PatMail[]): PatExpiries {
+  const propias = new Set(principal.map((m) => m.organization.toLowerCase()));
+  return patExpiriesByOrg([...principal, ...adicionales.filter((m) => !propias.has(m.organization.toLowerCase()))]);
+}
+
+export async function readPatExpiries(dataDir?: string, opts?: { days?: number; max?: number }): Promise<PatExpiries & { avisos: string[] }> {
+  const { principal, adicionales, fallas } = await mailSearch({
     query: `from:azuredevops@microsoft.com "personal access token" newer_than:${opts?.days ?? 200}d`,
     max: opts?.max ?? 15,
     dataDir,
   });
-  return { mails: messages.map((m) => parsePatMail(m.subject, m.body, m.received)).filter((m): m is PatMail => Boolean(m)), avisos: mailWarnings(fallas) };
+  const pats = (messages: typeof principal) => messages.map((m) => parsePatMail(m.subject, m.body, m.received)).filter((m): m is PatMail => Boolean(m));
+  return { ...mergePatExpiries(pats(principal), pats(adicionales)), avisos: mailWarnings(fallas) };
 }
 
 /** Registra el vencimiento (token más reciente por organización) en las organizaciones conectadas. */
 export async function applyPatExpiriesFromMail(dataDir?: string, onlyOrg?: string, opts?: { days?: number; max?: number }) {
-  const { mails, avisos } = await readPatMails(dataDir, opts);
-  const { latestAdded, nearing } = patExpiriesByOrg(mails);
+  const { latestAdded, nearing, avisos } = await readPatExpiries(dataDir, opts);
   const reg = await loadAzureOrgs(dataDir);
   const updated: Array<{ organizacion: string; vence: string; fuente: string }> = [];
   for (const o of reg.orgs) {

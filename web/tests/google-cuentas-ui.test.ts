@@ -90,6 +90,12 @@ describe("Conectores › Google con dos cuentas (navegador sin ventana)", () => 
     await card.getByRole("button", { name: "Desconectar la principal" }).waitFor();
     await shot(page, "google-dos-cuentas");
 
+    // Cada adicional se actualiza sola desde su fila, y también se puede volver a conectar sin que haya fallado.
+    await row(OTRA).getByRole("button", { name: `Actualizar ${OTRA}` }).click();
+    await row(OTRA).getByText("Conectada · solo Calendar").waitFor();
+    await row(OTRA).getByRole("button", { name: `Volver a conectar ${OTRA}` }).waitFor();
+    expect(await row(MAIL).getByRole("button").count()).toBe(0);
+
     // La otra se cae: el conector pide revisarse, dice cuál es y la principal sigue conectada.
     calendar = google.url;
     await card.getByRole("button", { name: "Revisar", exact: true }).click();

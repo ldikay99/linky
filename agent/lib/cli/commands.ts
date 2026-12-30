@@ -58,7 +58,6 @@ export const CLI_ONLY: Record<string, string> = {
   "ripor logout": "Configuración: borra la sesión local de Ripor; lo decide la persona.",
   "calendar disconnect": "Configuración: borra la dirección iCal guardada (o, con --account, una cuenta adicional); lo decide la persona.",
   "google connect": "Login: termina «Continuar con Google» con el código de un solo uso que recibe la web.",
-  "google disconnect": "Configuración: quita el permiso de la cuenta de Google conectada (o, con --account, una adicional); lo decide la persona.",
   "google logout": "Configuración: cierra la sesión de Google del navegador de Linky; lo decide la persona.",
   browser: "Configuración: genera la configuración local de un MCP de navegador externo.",
   mcp: "Configuración: inicia el propio servidor MCP.",
